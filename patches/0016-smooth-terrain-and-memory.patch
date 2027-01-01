@@ -1,0 +1,253 @@
+diff --git a/addons/limbo_console/res/default_theme.tres b/addons/limbo_console/res/default_theme.tres
+index d979b8ba..368b397d 100644
+--- a/addons/limbo_console/res/default_theme.tres
++++ b/addons/limbo_console/res/default_theme.tres
+@@ -1,9 +1,5 @@
+ [gd_resource type="Theme" format=4 uid="uid://dq4nntds66bix"]
+ 
+-[ext_resource type="FontFile" uid="uid://dbbw833hg2v7o" path="res://addons/limbo_console/res/fonts/monaspace_argon_bold.otf" id="1"]
+-[ext_resource type="FontFile" uid="uid://dmeyp84repfbw" path="res://addons/limbo_console/res/fonts/monaspace_argon_bold_italic.otf" id="2"]
+-[ext_resource type="FontFile" uid="uid://dhm45nttm5i3s" path="res://addons/limbo_console/res/fonts/monaspace_argon_italic.otf" id="3"]
+-[ext_resource type="FontFile" uid="uid://ds7dvyquauqub" path="res://addons/limbo_console/res/fonts/monaspace_argon_medium.otf" id="4"]
+ [ext_resource type="FontFile" uid="uid://d4js20k8kslqt" path="res://addons/limbo_console/res/fonts/monaspace_argon_regular.otf" id="5"]
+ 
+ [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_yia2g"]
+@@ -160,10 +156,10 @@ ConsoleColors/colors/output_text_color = Color(0.796078, 0.8, 0.776471, 1)
+ ConsoleColors/colors/output_warning_color = Color(1, 0.654902, 0.34902, 1)
+ Panel/styles/panel = SubResource("StyleBoxFlat_yia2g")
+ PanelContainer/styles/panel = SubResource("StyleBoxFlat_yia2g")
+-RichTextLabel/fonts/bold_font = ExtResource("1")
+-RichTextLabel/fonts/bold_italics_font = ExtResource("2")
+-RichTextLabel/fonts/italics_font = ExtResource("3")
+-RichTextLabel/fonts/mono_font = ExtResource("4")
++RichTextLabel/fonts/bold_font = ExtResource("5")
++RichTextLabel/fonts/bold_italics_font = ExtResource("5")
++RichTextLabel/fonts/italics_font = ExtResource("5")
++RichTextLabel/fonts/mono_font = ExtResource("5")
+ RichTextLabel/fonts/normal_font = ExtResource("5")
+ RichTextLabel/styles/focus = SubResource("StyleBoxEmpty_bt363")
+ RichTextLabel/styles/normal = SubResource("StyleBoxEmpty_txn37")
+diff --git a/game/level/ambience/biome_ambience.gd b/game/level/ambience/biome_ambience.gd
+index 1eb36f3f..7092302e 100644
+--- a/game/level/ambience/biome_ambience.gd
++++ b/game/level/ambience/biome_ambience.gd
+@@ -47,4 +47,6 @@ func _apply(players: Array[AudioStreamPlayer3D], area: BiomeReader.Area, weight:
+ 	var rightness: float = Vector3(dir.x, 0.0, dir.y).dot(global_transform.basis.x)
+ 	for player in players:
+ 		var gain: float = density * pow(clampf(1.0 + signf(player.position.x) * rightness, 0.0, 1.0), pan_power)
+-		player.volume_db = maxf(linear_to_db(gain) + max_db, min_db)
++		var volume: float = maxf(linear_to_db(gain) + max_db, min_db)
++		player.volume_db = volume
++		player.stream_paused = volume <= min_db
+diff --git a/game/level/terrain/terrain.gd b/game/level/terrain/terrain.gd
+index df062367..e6ecec87 100644
+--- a/game/level/terrain/terrain.gd
++++ b/game/level/terrain/terrain.gd
+@@ -69,6 +69,7 @@ var _suburb_merged_mat: ShaderMaterial
+ var _box_mesh: BoxMesh
+ var _vegetation: TerrainVegetation
+ var _veg_view_distance: float = 0.0
++var _tasks: TerrainTasks = TerrainTasks.new()
+ var _veg_tasks: Array = []
+ var _veg_ready: Array = []
+ var _gen_tasks: Array = []
+@@ -179,11 +180,8 @@ func _ready():
+ 
+ 
+ func _exit_tree():
+-	for entry in _veg_tasks:
+-		WorkerThreadPool.wait_for_task_completion(entry.task_id)
++	_tasks.clear()
+ 	_veg_tasks.clear()
+-	for entry in _gen_tasks:
+-		WorkerThreadPool.wait_for_task_completion(entry.task_id)
+ 	_gen_tasks.clear()
+ 	_structure_pool.clear()
+ 
+@@ -562,19 +560,22 @@ func _launch_cell_task(coord: Vector2i) -> void :
+ 	var lush_tint: Color = Palette.tint_land_lush
+ 	var accent_hue: float = Palette.accent_hue
+ 	var result: Array = [null, null, null]
+-	var task: Callable = func():
++	var steps: Array[Callable] = [func():
+ 		if cached:
+ 			_copy_cells_into(grid, cached)
+ 		elif designed:
+ 			TerrainBuilder.precompute_cells_designed(coord, cfg, grid, designed, cfg.pop_noise, pop_override)
+ 		else:
+ 			TerrainBuilder.precompute_cells(coord, cfg, grid, cfg.height_noise, cfg.pop_noise, cfg.biome_noise)
++	, func():
+ 		result[0] = TerrainBuilder.build_mesh_arrays(cfg, grid)
+ 		result[1] = TerrainStructures.precompute(coord, cfg, meta, TerrainStructures.pick_hits(coord, meta), grid)
+-		if collect_veg:
+-			result[2] = TerrainVegetation.collect(coord, cfg, grid, 10, midpoint, base_light, dry_tint, lush_tint, accent_hue)
++	]
++	if collect_veg:
++		steps.append(func():
++			result[2] = TerrainVegetation.collect(coord, cfg, grid, 10, midpoint, base_light, dry_tint, lush_tint, accent_hue))
+ 	_gen_pending[coord] = true
+-	_gen_tasks.append({"task_id": WorkerThreadPool.add_task(task), "stage": 1, "coord": coord, "chunk": null, "grid": grid, "cached": cached != null, "result": result})
++	_gen_tasks.append({"task_id": _tasks.add_task(steps), "stage": 1, "coord": coord, "chunk": null, "grid": grid, "cached": cached != null, "result": result})
+ 
+ 
+ func _launch_building_task(chunk: ChunkData, grid: CellGrid) -> void :
+@@ -586,7 +587,7 @@ func _launch_building_task(chunk: ChunkData, grid: CellGrid) -> void :
+ 	var result: Array = [null]
+ 	var task: Callable = func():
+ 		result[0] = TerrainBuildings.place(coord, cfg, grid, blocked, mat_count, suburb_count)
+-	_gen_tasks.append({"task_id": WorkerThreadPool.add_task(task), "stage": 2, "coord": coord, "chunk": chunk, "grid": null, "result": result})
++	_gen_tasks.append({"task_id": _tasks.add_task([task]), "stage": 2, "coord": coord, "chunk": chunk, "grid": null, "result": result})
+ 
+ 
+ func _drain_gen_tasks(budget: int) -> int:
+@@ -594,10 +595,9 @@ func _drain_gen_tasks(budget: int) -> int:
+ 	var i: int = 0
+ 	while i < _gen_tasks.size() and applied < budget:
+ 		var entry: Dictionary = _gen_tasks[i]
+-		if not WorkerThreadPool.is_task_completed(entry.task_id):
++		if not _tasks.is_task_completed(entry.task_id):
+ 			i += 1
+ 			continue
+-		WorkerThreadPool.wait_for_task_completion(entry.task_id)
+ 		_gen_tasks.remove_at(i)
+ 		if entry.stage == 1:
+ 			_gen_pending.erase(entry.coord)
+@@ -695,7 +695,7 @@ func _queue_veg_collect(chunk: ChunkData) -> void :
+ 	var result: Array = [null]
+ 	var task: Callable = func():
+ 		result[0] = TerrainVegetation.collect(coord, cfg, snapshot, 10, midpoint, base_light, dry_tint, lush_tint, accent_hue)
+-	var task_id: int = WorkerThreadPool.add_task(task)
++	var task_id: int = _tasks.add_task([task])
+ 	_veg_tasks.append({"task_id": task_id, "chunk": chunk, "coord": coord, "result": result})
+ 
+ 
+@@ -708,10 +708,9 @@ func _drain_veg_tasks() -> void :
+ 	var i: int = 0
+ 	while i < _veg_tasks.size():
+ 		var entry: Dictionary = _veg_tasks[i]
+-		if not WorkerThreadPool.is_task_completed(entry.task_id):
++		if not _tasks.is_task_completed(entry.task_id):
+ 			i += 1
+ 			continue
+-		WorkerThreadPool.wait_for_task_completion(entry.task_id)
+ 		_veg_tasks.remove_at(i)
+ 		var chunk: ChunkData = entry.chunk
+ 		if chunk == null or _chunks.get(entry.coord) != chunk:
+@@ -825,6 +824,7 @@ func update_center(world_pos):
+ 	flush_instances()
+ 	var budget: int = _stream_budget()
+ 	_drain_recycle_queue(maxi(RECYCLES_PER_FRAME, budget))
++	_tasks.run(_initial_fill)
+ 	_chunk_applied_this_frame = _drain_gen_tasks(budget * GEN_STAGES_PER_CHUNK if _enable_buildings else budget) > 0
+ 	_process_chunk_queue(budget)
+ 	_drain_devastation(DEVASTATE_CELLS_PER_CHUNK_FRAME if _chunk_applied_this_frame else DEVASTATE_CELLS_PER_FRAME)
+diff --git a/game/level/terrain/terrain_tasks.gd b/game/level/terrain/terrain_tasks.gd
+new file mode 100644
+index 00000000..022be427
+--- /dev/null
++++ b/game/level/terrain/terrain_tasks.gd
+@@ -0,0 +1,44 @@
++class_name TerrainTasks extends RefCounted
++
++const MIN_MSEC = 2.0
++const MAX_MSEC = 6.0
++const MSEC_PER_STEP = 0.15
++
++var _next_id: int = 0
++var _steps: Array = []
++var _left: Dictionary = {}
++
++
++func add_task(steps: Array[Callable]) -> int:
++	_next_id += 1
++	_left[_next_id] = steps.size()
++	for step in steps:
++		_steps.append([_next_id, step])
++	return _next_id
++
++
++func is_task_completed(id: int) -> bool:
++	return not _left.has(id)
++
++
++func run(hurry: bool) -> void :
++	if _steps.is_empty():
++		return
++	var budget: float = MAX_MSEC * 5.0 if hurry else clampf(_steps.size() * MSEC_PER_STEP, MIN_MSEC, MAX_MSEC)
++	var deadline: int = Time.get_ticks_usec() + int(budget * 1000.0)
++	var done: int = 0
++	while done < _steps.size():
++		var id: int = _steps[done][0]
++		_steps[done][1].call()
++		done += 1
++		_left[id] -= 1
++		if _left[id] == 0:
++			_left.erase(id)
++		if Time.get_ticks_usec() >= deadline:
++			break
++	_steps = _steps.slice(done)
++
++
++func clear() -> void :
++	_steps.clear()
++	_left.clear()
+diff --git a/game/level/terrain/terrain_tasks.gd.uid b/game/level/terrain/terrain_tasks.gd.uid
+new file mode 100644
+index 00000000..ac726eb2
+--- /dev/null
++++ b/game/level/terrain/terrain_tasks.gd.uid
+@@ -0,0 +1 @@
++uid://dgt0mugq0xu8w
+diff --git a/game/main_level/cps_meter.gd b/game/main_level/cps_meter.gd
+index 4f44d3aa..faa5dab6 100644
+--- a/game/main_level/cps_meter.gd
++++ b/game/main_level/cps_meter.gd
+@@ -33,6 +33,7 @@ signal threshold_crossed(threshold_index, direction)
+ 
+ var glow_material: ShaderMaterial
+ var samples: Array = []
++var earned: float = 0.0
+ var elapsed: float = 0.0
+ var label_accum: float = 0.0
+ var meter_value: float = 0.0
+@@ -73,10 +74,13 @@ func _process(delta: float) -> void :
+ 
+ func _record_sample() -> void :
+ 	samples.append([elapsed, GameState.level_earned_recent])
++	if samples.size() > 1:
++		earned += GameState.level_earned_recent
+ 	GameState.level_earned_recent = 0.0
+ 	var cutoff: float = elapsed - cps_window
+ 	while samples.size() > 2 and samples[1][0] <= cutoff:
+ 		samples.remove_at(0)
++		earned -= samples[0][1]
+ 
+ 
+ func _compute_cps() -> float:
+@@ -85,9 +89,6 @@ func _compute_cps() -> float:
+ 	var span: float = samples[samples.size() - 1][0] - samples[0][0]
+ 	if span <= 0.0:
+ 		return 0.0
+-	var earned: float = 0.0
+-	for i in range(1, samples.size()):
+-		earned += samples[i][1]
+ 	return maxf(earned / span, 0.0)
+ 
+ 
+diff --git a/web.cfg b/web.cfg
+index 0f3fd916..e35d1cdf 100644
+--- a/web.cfg
++++ b/web.cfg
+@@ -3,6 +3,7 @@ window/size/mode=0
+ window/size/mode.web=0
+ 
+ [rendering]
++gl_compatibility/item_buffer_size.web=2048
+ renderer/rendering_method="gl_compatibility"
+ renderer/rendering_method.web="gl_compatibility"
+ renderer/rendering_method.mobile="gl_compatibility"
+@@ -10,3 +11,4 @@ threads/thread_model=0
+ 
+ [audio]
+ general/default_playback_type.web=0
++driver/output_latency.web=100

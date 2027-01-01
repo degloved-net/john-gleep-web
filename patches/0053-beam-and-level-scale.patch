@@ -1,0 +1,98 @@
+diff --git a/game/level/_scripts/level_3d.gd b/game/level/_scripts/level_3d.gd
+index 4bd8150..fb79804 100644
+--- a/game/level/_scripts/level_3d.gd
++++ b/game/level/_scripts/level_3d.gd
+@@ -219,7 +219,8 @@ func apply_shadow_quality() -> void :
+ 
+ func apply_resolution_scale() -> void :
+ 	var root: Window = get_tree().root
+-	get_viewport().scaling_3d_scale = root.scaling_3d_scale * minf(root.get_final_transform().get_scale().y, 1.0)
++	var window_scale: float = minf(root.get_final_transform().get_scale().y, 1.0) if OS.has_feature("lite") else 1.0
++	get_viewport().scaling_3d_scale = root.scaling_3d_scale * window_scale
+ 
+ 
+ func _spawn_ufo():
+diff --git a/game/ufo/ufo_controller.tscn b/game/ufo/ufo_controller.tscn
+index 50ad11d..f6929cf 100644
+--- a/game/ufo/ufo_controller.tscn
++++ b/game/ufo/ufo_controller.tscn
+@@ -88,6 +88,7 @@ render_priority = 0
+ next_pass = null
+ shader = ExtResource("6")
+ shader_parameter/intensity = 2.50000011875
++shader_parameter/backdrop = 0.4
+ shader_parameter/ray_count = 6.0
+ shader_parameter/ray_sharpness = 4.000000142499999
+ shader_parameter/spin_speed = 1.0
+@@ -106,6 +107,7 @@ render_priority = 0
+ next_pass = null
+ shader = ExtResource("7")
+ shader_parameter/beam_intensity = 1.5
++shader_parameter/backdrop = 0.4
+ shader_parameter/animation_speed = 5.0000002375
+ shader_parameter/spiral_speed = 1.5
+ shader_parameter/vertical_fade_power = 1.5
+diff --git a/resources/shaders/include/color_space.gdshaderinc b/resources/shaders/include/color_space.gdshaderinc
+index ae3c078..8760efb 100644
+--- a/resources/shaders/include/color_space.gdshaderinc
++++ b/resources/shaders/include/color_space.gdshaderinc
+@@ -31,3 +31,13 @@ vec3 to_output(vec3 tone) {
+ float additive_cover(vec3 light) {
+ 	return clamp(1.1 * sqrt(dot(light, vec3(0.3333))), 0.0, 1.0);
+ }
++
++vec4 additive_over(vec3 light, float backdrop) {
++	if (backdrop <= 0.0) {
++		return vec4(to_output(light), additive_cover(light));
++	}
++	vec3 under = to_linear(vec3(backdrop));
++	vec3 slope = pow(under / (under + light), vec3(0.583333333));
++	float keep = dot(slope, vec3(0.3333));
++	return vec4(to_output(under + light) - backdrop * keep, 1.0 - keep);
++}
+diff --git a/resources/shaders/spatial/tractor_beam.gdshader b/resources/shaders/spatial/tractor_beam.gdshader
+index ec52d8b..1b69473 100644
+--- a/resources/shaders/spatial/tractor_beam.gdshader
++++ b/resources/shaders/spatial/tractor_beam.gdshader
+@@ -5,6 +5,8 @@ render_mode blend_premul_alpha, depth_draw_never, cull_disabled, unshaded, fog_d
+ 
+ global uniform vec4 ufo_beam_color : source_color;
+ 
++uniform float backdrop : hint_range(0.0, 1.0) = 0.0;
++
+ uniform float beam_intensity : hint_range(0.0, 5.0) = 1.5;
+ uniform float animation_speed : hint_range(0.0, 10.0) = 2.0;
+ uniform float spiral_speed : hint_range(0.0, 10.0) = 1.5;
+@@ -59,6 +61,7 @@ void fragment() {
+ 	final_color += vec3(1.0) * pow(radial_fade, 3.0) * 0.5;
+ 
+ 	vec3 light = (final_color * beam_intensity) * clamp(beam_alpha * beam_intensity * 0.5, 0.05, 1.0);
+-	ALBEDO = to_output(light);
+-	ALPHA = additive_cover(light);
++	vec4 blended = additive_over(light, backdrop);
++	ALBEDO = blended.rgb;
++	ALPHA = blended.a;
+ }
+diff --git a/resources/shaders/spatial/tractor_ray.gdshader b/resources/shaders/spatial/tractor_ray.gdshader
+index a0374c5..dd1ab94 100644
+--- a/resources/shaders/spatial/tractor_ray.gdshader
++++ b/resources/shaders/spatial/tractor_ray.gdshader
+@@ -5,6 +5,8 @@ render_mode blend_premul_alpha, depth_draw_never, cull_disabled, unshaded, fog_d
+ 
+ global uniform vec4 ufo_beam_color : source_color;
+ 
++uniform float backdrop : hint_range(0.0, 1.0) = 0.0;
++
+ uniform float intensity : hint_range(0.0, 5.0) = 2.0;
+ uniform float ray_count : hint_range(2.0, 20.0) = 6.0;
+ uniform float ray_sharpness : hint_range(1.0, 20.0) = 3.0;
+@@ -35,6 +37,7 @@ void fragment() {
+ 	float alpha = rays * radial_fade * this_ray_intensity;
+ 
+ 	vec3 light = (ufo_beam_color.rgb * intensity) * (alpha * intensity * 0.5);
+-	ALBEDO = to_output(light);
+-	ALPHA = additive_cover(light);
++	vec4 blended = additive_over(light, backdrop);
++	ALBEDO = blended.rgb;
++	ALPHA = blended.a;
+ }

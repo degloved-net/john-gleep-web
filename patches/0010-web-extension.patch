@@ -1,0 +1,61 @@
+diff --git a/addons/john_physics/john_physics.gdextension b/addons/john_physics/john_physics.gdextension
+index 5a26303e..bec5588b 100644
+--- a/addons/john_physics/john_physics.gdextension
++++ b/addons/john_physics/john_physics.gdextension
+@@ -12,3 +12,5 @@ linux.debug.x86_64 = "./bin/libjohn_physics.linux.template_debug.x86_64.so"
+ linux.release.x86_64 = "./bin/libjohn_physics.linux.template_release.x86_64.so"
+ macos.debug = "./bin/libjohn_physics.macos.template_debug.universal.dylib"
+ macos.release = "./bin/libjohn_physics.macos.template_release.universal.dylib"
++web.debug.wasm32 = "./bin/libjohn_physics.web.template_release.wasm32.wasm"
++web.release.wasm32 = "./bin/libjohn_physics.web.template_release.wasm32.wasm"
+diff --git a/export_presets.cfg b/export_presets.cfg
+index 807d0eca..43975c12 100644
+--- a/export_presets.cfg
++++ b/export_presets.cfg
+@@ -7,35 +7,23 @@ export_filter="all_resources"
+ include_filter="web.cfg,override.cfg"
+ exclude_filter=""
+ export_path=""
+-script_export_mode=0
++script_export_mode=1
+ 
+ [preset.0.options]
+-variant/extensions_support=false
++variant/extensions_support=true
+ variant/thread_support=false
+ vram_texture_compression/for_desktop=true
+ vram_texture_compression/for_mobile=false
+ html/custom_html_shell=""
++html/head_include="<style>
++#status { background: #000 url(index.icon.png) no-repeat center 44% / 200px; }
++#status-progress { bottom: 12%; width: 30%; height: 10px; appearance: none; border: 2px solid #13a374; border-radius: 6px; background: #001410; }
++#status-progress::-webkit-progress-bar { background: #001410; border-radius: 4px; }
++#status-progress::-webkit-progress-value { background: #3dffc0; border-radius: 4px; }
++#status-progress::-moz-progress-bar { background: #3dffc0; border-radius: 4px; }
++</style>
++<script>navigator.storage?.persist?.();</script>"
+ html/canvas_resize_policy=2
+ html/focus_canvas_on_start=true
+-progressive_web_app/enabled=false
+-
+-[preset.1]
+-name="web-threads"
+-platform="Web"
+-runnable=true
+-custom_features="threads"
+-export_filter="all_resources"
+-include_filter="web.cfg,override.cfg"
+-exclude_filter=""
+-export_path=""
+-script_export_mode=0
+-
+-[preset.1.options]
+-variant/extensions_support=false
+-variant/thread_support=true
+-vram_texture_compression/for_desktop=true
+-vram_texture_compression/for_mobile=false
+-html/custom_html_shell=""
+-html/canvas_resize_policy=2
+-html/focus_canvas_on_start=true
++html/export_icon=true
+ progressive_web_app/enabled=false

@@ -1,0 +1,478 @@
+diff --git a/autoload/analytics.gd b/autoload/analytics.gd
+index 12af7425..25b0f82d 100644
+--- a/autoload/analytics.gd
++++ b/autoload/analytics.gd
+@@ -1,104 +1,9 @@
+ extends Node
+ 
+-const API_KEY: String = "phc_xaa3FUcdHXa6UNeniX2LrZNwRL7q36u9SVCC32oq3yCf"
+-const HOST: String = "https://us.i.posthog.com"
+-const CONFIG_PATH: String = "user://analytics.cfg"
+-const PRIVACY_POLICY_URL: String = "https://docs.google.com/document/d/10LAi2DgAswkmGgsb6aAzgAcFr_NAaleMIo-KOH3WAfE/edit?usp=sharing"
+-const QUIT_FLUSH_TIME: float = 0.75
+ 
++func capture(_event_name: String, _props: Dictionary = {}) -> void :
++	pass
+ 
+-var enabled: bool = true
+-var asked: bool = false
+-var _distinct_id: String
+-var _quitting: bool = false
+ 
+-func _ready() -> void :
+-	process_mode = Node.PROCESS_MODE_ALWAYS
+-	get_tree().auto_accept_quit = false
+-	var cfg: ConfigFile = ConfigFile.new()
+-	cfg.load(CONFIG_PATH)
+-	enabled = cfg.get_value("consent", "enabled", true)
+-	asked = cfg.get_value("consent", "asked", false)
+-	_distinct_id = cfg.get_value("id", "uuid", "")
+-	if _distinct_id == "":
+-		_distinct_id = Crypto.new().generate_random_bytes(16).hex_encode()
+-		cfg.set_value("id", "uuid", _distinct_id)
+-		cfg.save(CONFIG_PATH)
+-
+-func set_enabled(value: bool) -> void :
+-	enabled = value
+-	asked = true
+-	var cfg: ConfigFile = ConfigFile.new()
+-	cfg.load(CONFIG_PATH)
+-	cfg.set_value("consent", "enabled", value)
+-	cfg.set_value("consent", "asked", true)
+-	cfg.save(CONFIG_PATH)
+-
+-func acknowledge_disclosure() -> void :
+-	asked = true
+-	var cfg: ConfigFile = ConfigFile.new()
+-	cfg.load(CONFIG_PATH)
+-	cfg.set_value("consent", "enabled", enabled)
+-	cfg.set_value("consent", "asked", true)
+-	cfg.save(CONFIG_PATH)
+-
+-func _notification(what: int) -> void :
+-	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+-		quit_app("window_close")
+-
+-func capture(event_name: String, props: Dictionary = {}) -> void :
+-	if not _capture_allowed(): return
+-	var http: HTTPRequest = HTTPRequest.new()
+-	add_child(http)
+-	http.request_completed.connect( func(_r, _c, _h, _b): http.queue_free())
+-	var body: Dictionary = {
+-		"api_key": API_KEY, 
+-		"event": event_name, 
+-		"distinct_id": _distinct_id, 
+-		"properties": _with_common_props(props)
+-	}
+-	var err: int = http.request(HOST + "/capture/", 
+-		["Content-Type: application/json"], 
+-		HTTPClient.METHOD_POST, 
+-		JSON.stringify(body))
+-	if err != OK:
+-		http.queue_free()
+-
+-
+-func capture_exit(source: String) -> void :
+-	capture("game_exit", {
+-		"source": source, 
+-		"in_run": GameState.in_run, 
+-		"level_active": G.level_active, 
+-		"scene": SceneMgr.next_scene, 
+-		"objective": Tutorial.get_active_objective_id(), 
+-	})
+-
+-
+-func quit_app(source: String) -> void :
+-	if _quitting:
+-		return
+-	_quitting = true
+-	if _capture_allowed():
+-		capture_exit(source)
+-		await get_tree().create_timer(QUIT_FLUSH_TIME).timeout
+-	get_tree().quit()
+-
+-
+-func _capture_allowed() -> bool:
+-	return enabled and G.standard_start and not G.god_mode and Steamworks.steam_enabled
+-
+-
+-func _with_common_props(props: Dictionary) -> Dictionary:
+-	var merged: Dictionary = props.duplicate()
+-	merged["version"] = ProjectSettings.get_setting("application/config/version", "")
+-	merged["demo"] = GameConfig.build_tag == "demo"
+-	merged.merge(Options.difficulty_props())
+-	merged["systems_visited"] = GameState.systems_visited
+-	merged["current_level"] = GameState.current_level
+-	merged["runs_completed"] = MetaState.runs_completed
+-	merged["runs_won"] = MetaState.runs_won
+-	if GameState.in_run:
+-		merged["run_seed"] = GameState.run_seed
+-		merged["mob_distance"] = GameState.mob_distance_away
+-	return merged
++func capture_exit(_source: String) -> void :
++	pass
+diff --git a/autoload/options/general_options.gd b/autoload/options/general_options.gd
+index a3d452ca..f21ecce3 100644
+--- a/autoload/options/general_options.gd
++++ b/autoload/options/general_options.gd
+@@ -2,15 +2,12 @@ extends Node
+ class_name GeneralOptions
+ 
+ const FLAG_SIZE: int = 28
+-const TWITCH_TIMEOUT_MSEC: int = 5000
+ 
+ @onready var _language_btn: OptionButton = %LanguageOptions
+-@onready var _analytics_btn: OptionButton = %AnalyticsOptions
+ @onready var _tutorials_btn: OptionButton = %SkipTutorialOptions
+ @onready var _replay_theme_btn: OptionButton = %ReplayThemeOptions
+ @onready var _boost_reminder_btn: OptionButton = %BoostReminderOptions
+ @onready var _skip_splat_btn: OptionButton = %SkipSplatOptions
+-@onready var _twitch_btn: OptionButton = %TwitchOptions
+ 
+ var _config: Dictionary
+ 
+@@ -21,52 +18,19 @@ func setup(config: Dictionary):
+ 		_language_btn.add_icon_item(load(GameConfig.LOCALE_FLAGS[locale]), "")
+ 	_language_btn.get_popup().add_theme_constant_override("icon_max_width", FLAG_SIZE)
+ 	_language_btn.item_selected.connect(_on_language_selected)
+-	_analytics_btn.item_selected.connect(_on_analytics_selected)
+ 	_tutorials_btn.item_selected.connect(_on_tutorials_selected)
+ 	_replay_theme_btn.item_selected.connect(_on_replay_theme_selected)
+ 	_boost_reminder_btn.item_selected.connect(_on_boost_reminder_selected)
+ 	_skip_splat_btn.item_selected.connect(_on_skip_splat_selected)
+-	_twitch_btn.item_selected.connect(_on_twitch_selected)
+-	_twitch_btn.get_parent().visible = GameConfig.build_tag != "demo"
+ 	sync_gui()
+ 
+ 
+ func sync_gui():
+ 	_language_btn.selected = maxi(GameConfig.SUPPORTED_LOCALES.find(TranslationServer.get_locale()), 0)
+-	_analytics_btn.selected = 0 if Analytics.enabled else 1
+ 	_tutorials_btn.selected = Options.get_profile_int("other_tutorials")
+ 	_replay_theme_btn.selected = _config.replay_theme
+ 	_boost_reminder_btn.selected = _config.boost_reminder
+ 	_skip_splat_btn.selected = _config.skip_splat
+-	_twitch_btn.selected = 0 if Twitch.joining else 1
+-
+-
+-func _connect_twitch():
+-	var entered: bool = await G.show_line_edit_prompt(tr("ui.options.label.twitch"), tr("ui.options.twitch.username"), false, true, true)
+-	var channel: String = G.prompt_line_edit_value.strip_edges()
+-	if not entered or channel.is_empty():
+-		sync_gui()
+-		return
+-	_set_input_blocked(true)
+-	Twitch.join(channel)
+-	var deadline: int = Time.get_ticks_msec() + TWITCH_TIMEOUT_MSEC
+-	while Twitch.joining and not Twitch.connected and Time.get_ticks_msec() < deadline:
+-		await get_tree().process_frame
+-	var connected: bool = Twitch.connected
+-	_set_input_blocked(false)
+-	if connected:
+-		_config.twitch_channel = channel
+-		Options.save_config()
+-	else:
+-		Twitch.leave()
+-	sync_gui()
+-	await G.show_prompt(tr("ui.options.twitch.success" if connected else "ui.options.twitch.failure"), false, "", "", true)
+-
+-
+-func _set_input_blocked(blocked: bool):
+-	get_viewport().gui_disable_input = blocked
+-	Options.set_process_input( not blocked)
+-	Options.set_process_unhandled_input( not blocked)
+ 
+ 
+ func _on_language_selected(index: int):
+@@ -75,10 +39,6 @@ func _on_language_selected(index: int):
+ 	Options.save_config()
+ 
+ 
+-func _on_analytics_selected(index: int):
+-	Analytics.set_enabled(index == 0)
+-
+-
+ func _on_tutorials_selected(index: int):
+ 	Options.set_profile_option("other_tutorials", index)
+ 	Options.apply_tutorial_level()
+@@ -94,12 +54,3 @@ func _on_boost_reminder_selected(index: int):
+ 
+ func _on_skip_splat_selected(index: int):
+ 	_config.skip_splat = index
+-
+-
+-func _on_twitch_selected(index: int):
+-	if index == 0:
+-		_connect_twitch()
+-		return
+-	_config.twitch_channel = ""
+-	Options.save_config()
+-	Twitch.leave()
+diff --git a/autoload/options/options.gd b/autoload/options/options.gd
+index e89c7cfd..fa8a179c 100644
+--- a/autoload/options/options.gd
++++ b/autoload/options/options.gd
+@@ -63,7 +63,6 @@ var config: Dictionary = {
+ 	"profile_slot": 1, 
+ 	"profile_options": {}, 
+ 	"has_played": false, 
+-	"twitch_channel": "", 
+ }
+ 
+ var screen_shake_enabled: bool:
+diff --git a/autoload/options/options.tscn b/autoload/options/options.tscn
+index ad8223a0..fb94ff3b 100644
+--- a/autoload/options/options.tscn
++++ b/autoload/options/options.tscn
+@@ -740,70 +740,6 @@ popup/item_1/id = 1
+ custom_minimum_size = Vector2(0, 20)
+ layout_mode = 2
+ 
+-[node name="AnalyticsBox" type="HBoxContainer" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/General/VBox" unique_id=1818417759]
+-layout_mode = 2
+-
+-[node name="Label" type="Label" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/General/VBox/AnalyticsBox" unique_id=1475241198]
+-layout_mode = 2
+-size_flags_horizontal = 3
+-text = "ui.options.label.analytics"
+-label_settings = SubResource("LabelSettings_4wyk5")
+-
+-[node name="AnalyticsOptions" type="OptionButton" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/General/VBox/AnalyticsBox" unique_id=333564722]
+-unique_name_in_owner = true
+-custom_minimum_size = Vector2(150, 36)
+-layout_mode = 2
+-focus_neighbor_left = NodePath("../../../../../../../../../ButtonBox/General")
+-theme_override_colors/font_color = Color(0.2, 0.2, 0.2, 1)
+-theme_override_colors/font_pressed_color = Color(0.42, 0.42, 0.42, 1)
+-theme_override_colors/font_hover_color = Color(0.52, 0.52, 0.52, 1)
+-theme_override_fonts/font = ExtResource("9")
+-theme_override_styles/normal = SubResource("StyleBoxFlat_4kyv0")
+-theme_override_styles/pressed = SubResource("StyleBoxFlat_q62te")
+-theme_override_styles/hover = SubResource("StyleBoxFlat_q0nww")
+-theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_v2ap6")
+-theme_override_styles/disabled = SubResource("StyleBoxFlat_5fuun")
+-theme_override_icons/arrow = SubResource("ImageTexture_tpjtd")
+-alignment = 1
+-selected = 1
+-item_count = 2
+-popup/item_0/text = "ui.option.on"
+-popup/item_0/id = 0
+-popup/item_1/text = "ui.option.off"
+-popup/item_1/id = 1
+-
+-[node name="TwitchBox" type="HBoxContainer" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/General/VBox" unique_id=1739204851]
+-layout_mode = 2
+-
+-[node name="Label" type="Label" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/General/VBox/TwitchBox" unique_id=903318462]
+-layout_mode = 2
+-size_flags_horizontal = 3
+-text = "ui.options.label.twitch"
+-label_settings = SubResource("LabelSettings_4wyk5")
+-
+-[node name="TwitchOptions" type="OptionButton" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/General/VBox/TwitchBox" unique_id=1460287719]
+-unique_name_in_owner = true
+-custom_minimum_size = Vector2(150, 36)
+-layout_mode = 2
+-focus_neighbor_left = NodePath("../../../../../../../../../ButtonBox/General")
+-theme_override_colors/font_color = Color(0.2, 0.2, 0.2, 1)
+-theme_override_colors/font_pressed_color = Color(0.42, 0.42, 0.42, 1)
+-theme_override_colors/font_hover_color = Color(0.52, 0.52, 0.52, 1)
+-theme_override_fonts/font = ExtResource("9")
+-theme_override_styles/normal = SubResource("StyleBoxFlat_4kyv0")
+-theme_override_styles/pressed = SubResource("StyleBoxFlat_q62te")
+-theme_override_styles/hover = SubResource("StyleBoxFlat_q0nww")
+-theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_v2ap6")
+-theme_override_styles/disabled = SubResource("StyleBoxFlat_5fuun")
+-theme_override_icons/arrow = SubResource("ImageTexture_tpjtd")
+-alignment = 1
+-selected = 1
+-item_count = 2
+-popup/item_0/text = "ui.option.on"
+-popup/item_0/id = 0
+-popup/item_1/text = "ui.option.off"
+-popup/item_1/id = 1
+-
+ [node name="Graphics" type="PanelContainer" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel" unique_id=32109376]
+ visible = false
+ layout_mode = 2
+diff --git a/autoload/twitch/twitch.gd b/autoload/twitch/twitch.gd
+index f60d3ba9..b5d71a3a 100644
+--- a/autoload/twitch/twitch.gd
++++ b/autoload/twitch/twitch.gd
+@@ -1,73 +1,12 @@
+ extends Node
+ 
+-signal message_received(msg: TwitchMessage)
++@warning_ignore("unused_signal")
++signal message_received(msg)
++@warning_ignore("unused_signal")
+ signal connection_changed(connected: bool)
+ 
+-@onready var poll_timer: Timer = $PollTimer
+-@onready var emote_set_request: HTTPRequest = $EmoteSetRequest
+-@onready var image_request: HTTPRequest = $ImageRequest
+-
+ var connected: bool = false
+-var _chat: TwitchChat = TwitchChat.new()
+-var _emotes: TwitchEmotes = TwitchEmotes.new()
+-var _room_id: String = ""
+-
+-var joining: bool:
+-	get: return not _chat.channel.is_empty()
+-
+-
+-func _ready() -> void :
+-	_emotes.setup(emote_set_request, image_request)
+-	poll_timer.timeout.connect(_on_poll_timer_timeout)
+-
+-
+-func join(channel: String) -> void :
+-	leave()
+-	_chat.join(channel)
+-	if joining:
+-		poll_timer.start()
+-
+-
+-func auto_join() -> void :
+-	var channel: String = Options.config.twitch_channel
+-	if channel.is_empty() or joining or GameConfig.build_tag == "demo":
+-		return
+-	join(channel)
+-	await get_tree().create_timer(GeneralOptions.TWITCH_TIMEOUT_MSEC / 1000.0).timeout
+-	if not connected:
+-		leave()
+-		Options.config.twitch_channel = ""
+-		Options.save_config()
+-
+-
+-func leave() -> void :
+-	_chat.leave()
+-	_emotes.clear_channel()
+-	poll_timer.stop()
+-	_room_id = ""
+-	_set_connected(false)
+ 
+ 
+ func pick_emote() -> Texture2D:
+-	return _emotes.pick_next()
+-
+-
+-func _set_connected(value: bool) -> void :
+-	if connected == value:
+-		return
+-	connected = value
+-	connection_changed.emit(value)
+-
+-
+-func _on_poll_timer_timeout() -> void :
+-	for msg: TwitchMessage in _chat.poll():
+-		_emotes.collect(msg)
+-		message_received.emit(msg)
+-	if not joining:
+-		leave()
+-		return
+-	_set_connected(_chat.connected)
+-	if _chat.room_id != _room_id:
+-		_room_id = _chat.room_id
+-		if not _room_id.is_empty():
+-			_emotes.load_channel(_room_id)
++	return null
+diff --git a/autoload/twitch/twitch.tscn b/autoload/twitch/twitch.tscn
+index 9b9e9b06..5382b0de 100644
+--- a/autoload/twitch/twitch.tscn
++++ b/autoload/twitch/twitch.tscn
+@@ -3,16 +3,4 @@
+ [ext_resource type="Script" uid="uid://bx7ovr71st5nf" path="res://autoload/twitch/twitch.gd" id="1"]
+ 
+ [node name="Twitch" type="Node" unique_id=1118718145]
+-process_mode = 3
+ script = ExtResource("1")
+-
+-[node name="PollTimer" type="Timer" parent="." unique_id=1582610303]
+-wait_time = 0.1
+-
+-[node name="EmoteSetRequest" type="HTTPRequest" parent="." unique_id=1160437541]
+-use_threads = true
+-timeout = 10.0
+-
+-[node name="ImageRequest" type="HTTPRequest" parent="." unique_id=1297596475]
+-use_threads = true
+-timeout = 10.0
+diff --git a/export_presets.cfg b/export_presets.cfg
+index 43975c12..bae407da 100644
+--- a/export_presets.cfg
++++ b/export_presets.cfg
+@@ -5,7 +5,7 @@ runnable=true
+ custom_features=""
+ export_filter="all_resources"
+ include_filter="web.cfg,override.cfg"
+-exclude_filter=""
++exclude_filter="addons/codecks_user_reports/*,common/twitch/*"
+ export_path=""
+ script_export_mode=1
+ 
+diff --git a/game/boot_screen/boot_screen.gd b/game/boot_screen/boot_screen.gd
+index 41dd81e8..2bac7814 100644
+--- a/game/boot_screen/boot_screen.gd
++++ b/game/boot_screen/boot_screen.gd
+@@ -19,7 +19,6 @@ func _ready() -> void :
+ 	for stage_name: String in STAGE_NAMES:
+ 		await _run_stage(stage_name)
+ 	await _show_language_choice()
+-	await _show_analytics_disclosure()
+ 	_on_boot_finished()
+ 
+ func _input(event: InputEvent) -> void :
+@@ -69,15 +68,6 @@ func _show_language_choice() -> void :
+ 	_language_panel.visible = false
+ 
+ 
+-func _show_analytics_disclosure() -> void :
+-	if Analytics.asked:
+-		return
+-	await get_tree().create_timer(0.5).timeout
+-	await G.show_link_prompt(tr("ui.analytics.disclosure"), 
+-		tr("ui.analytics.privacy_link"), Analytics.PRIVACY_POLICY_URL)
+-	Analytics.acknowledge_disclosure()
+-
+-
+ func _on_boot_finished() -> void :
+ 	Transitions.play_fade(true)
+ 	await Transitions.fade_anim.animation_finished
+diff --git a/game/title_screen/title_screen.gd b/game/title_screen/title_screen.gd
+index 34af3c12..b6f03388 100644
+--- a/game/title_screen/title_screen.gd
++++ b/game/title_screen/title_screen.gd
+@@ -42,7 +42,6 @@ func _ready():
+ 		Options.config.locale = ""
+ 		Options.apply_locale()
+ 	var outdated_saves: bool = SaveMgr.archive_outdated_saves()
+-	Twitch.auto_join()
+ 	var anim: AnimationPlayer = john_gleep.get_node("AnimationPlayer")
+ 
+ 	var roll_dance = randf() > 0.9
+diff --git a/project.godot b/project.godot
+index bf043bd8..c3de0140 100644
+--- a/project.godot
++++ b/project.godot
+@@ -63,7 +63,6 @@ PauseMenu="*uid://cpeejmxcdhg1a"
+ Options="*uid://bldga2pa46ef1"
+ PoolManager3D="*res://autoload/pool_manager_3d.tscn"
+ LimboConsole="*uid://dyxornv8vwibg"
+-ReportForm="*uid://bpduv5l1nmq3n"
+ DevConsole="*res://scripts/dev_console.gd"
+ SaveMgr="*uid://ct55dmglfnfu3"
+ Analytics="*uid://bk6ua5upmbvit"
+diff --git a/scripts/dev_console.gd b/scripts/dev_console.gd
+index 8df94a70..da7897c8 100644
+--- a/scripts/dev_console.gd
++++ b/scripts/dev_console.gd
+@@ -875,7 +875,7 @@ func _cmd_saves_delete_all() -> void :
+ 
+ 
+ func _cmd_reset_cfg() -> void :
+-	for path: String in [Options.CONFIG_PATH, Analytics.CONFIG_PATH, ShaderWarmup.MARKER_PATH]:
++	for path: String in [Options.CONFIG_PATH, ShaderWarmup.MARKER_PATH]:
+ 		if FileAccess.file_exists(path):
+ 			DirAccess.remove_absolute(path)
+ 	LimboConsole.info("Configs deleted, restarting")

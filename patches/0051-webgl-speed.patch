@@ -1,0 +1,727 @@
+diff --git a/common/gui/credit_notif.gd b/common/gui/credit_notif.gd
+index 78d7a56..0179a92 100644
+--- a/common/gui/credit_notif.gd
++++ b/common/gui/credit_notif.gd
+@@ -8,11 +8,14 @@ signal finished
+ @onready var glowy: TextureRect = $Glowy
+ @onready var timer: Timer = $Timer
+ 
++var _started: float = 0.0
++
+ 
+ func _ready():
+-	glowy.set_instance_shader_parameter(&"notif_pivot", glowy.size * 0.5)
+-	timer.timeout.connect(finished.emit)
++	glowy.material.set_shader_parameter(&"notif_pivot", glowy.size * 0.5)
++	timer.timeout.connect(_on_timeout)
+ 	_layout()
++	_set_shown(false)
+ 
+ 
+ func show_notif(value: float, crit: bool, burst_pos = null):
+@@ -21,23 +24,35 @@ func show_notif(value: float, crit: bool, burst_pos = null):
+ 	if text != label.text:
+ 		label.text = text
+ 		_layout()
+-	var start: Vector2 = Vector2(BallMgr.ball_time, 1.0 if crit else 0.0)
+-	panel.set_instance_shader_parameter(&"notif_start", start)
+-	label.set_instance_shader_parameter(&"notif_start", start)
+-	glowy.set_instance_shader_parameter(&"notif_start", start)
+-	if finished.has_connections():
+-		timer.start()
++	_started = BallMgr.ball_time
++	var start: Vector2 = Vector2(_started, 1.0 if crit else 0.0)
++	panel.material.set_shader_parameter(&"notif_start", start)
++	label.material.set_shader_parameter(&"notif_start", start)
++	glowy.material.set_shader_parameter(&"notif_start", start)
++	_set_shown(true)
++	timer.start()
+ 	if crit:
+ 		SoundMgr.play_sfx("credits_crit")
+ 
+ 
++func _on_timeout() -> void :
++	_set_shown(BallMgr.ball_time - _started < timer.wait_time)
++	finished.emit()
++
++
++func _set_shown(shown: bool) -> void :
++	panel.visible = shown
++	label.visible = shown
++	glowy.visible = shown
++
++
+ func _layout():
+ 	var text_size: Vector2 = label.get_minimum_size()
+ 	var panel_size: Vector2 = Vector2(maxf(text_size.x + 15.0, 30.0), maxf(text_size.y + 10.0, 40.0))
+ 	panel.position = - panel_size * 0.5 - Vector2(6.0, 6.0)
+ 	panel.size = panel_size + Vector2(12.0, 12.0)
+-	panel.set_instance_shader_parameter(&"panel_size", panel_size)
+-	panel.set_instance_shader_parameter(&"notif_pivot", - panel.position)
++	panel.material.set_shader_parameter(&"panel_size", panel_size)
++	panel.material.set_shader_parameter(&"notif_pivot", - panel.position)
+ 	label.position = - panel_size * 0.5 + Vector2(5.0 + (panel_size.x - 15.0 - text_size.x) * 0.5, 5.0)
+ 	label.size = Vector2(text_size.x, panel_size.y - 10.0)
+-	label.set_instance_shader_parameter(&"notif_pivot", - label.position)
++	label.material.set_shader_parameter(&"notif_pivot", - label.position)
+diff --git a/common/gui/credit_notif.tscn b/common/gui/credit_notif.tscn
+index 9bcb5e5..53a1791 100644
+--- a/common/gui/credit_notif.tscn
++++ b/common/gui/credit_notif.tscn
+@@ -7,6 +7,7 @@
+ [ext_resource type="FontFile" uid="uid://ce4t1r26ktgkf" path="res://resources/fonts/Comfortaa-Bold.ttf" id="5"]
+ 
+ [sub_resource type="ShaderMaterial" id="ShaderMaterial_glow"]
++resource_local_to_scene = true
+ shader = ExtResource("2")
+ 
+ [sub_resource type="Gradient" id="Gradient_d54sl"]
+@@ -21,9 +22,11 @@ fill_from = Vector2(0.5, 0.5)
+ fill_to = Vector2(0.5, 0)
+ 
+ [sub_resource type="ShaderMaterial" id="ShaderMaterial_panel"]
++resource_local_to_scene = true
+ shader = ExtResource("3")
+ 
+ [sub_resource type="ShaderMaterial" id="ShaderMaterial_text"]
++resource_local_to_scene = true
+ shader = ExtResource("4")
+ 
+ [sub_resource type="LabelSettings" id="LabelSettings_8m4bu"]
+diff --git a/common/vat_crowd/vat_crowd.gd b/common/vat_crowd/vat_crowd.gd
+index ed5d28f..a762af1 100644
+--- a/common/vat_crowd/vat_crowd.gd
++++ b/common/vat_crowd/vat_crowd.gd
+@@ -2,6 +2,7 @@
+ extends MultiMeshInstance3D
+ class_name VatCrowd
+ 
++const CHUNKS: int = 16
+ const VAT_SOURCE_SCENE: PackedScene = preload("res://game/player/assets/instance/JG-Instance.glb")
+ 
+ @warning_ignore("unused_private_class_variable")
+@@ -29,8 +30,7 @@ const VAT_SOURCE_SCENE: PackedScene = preload("res://game/player/assets/instance
+ @export var phase_spread: float = 1.0: set = _set_phase_spread
+ @export var speed_jitter: float = 0.25: set = _set_speed_jitter
+ 
+-var _perp_starts: PackedFloat32Array = PackedFloat32Array()
+-var _along_starts: PackedFloat32Array = PackedFloat32Array()
++var _chunks: Array[MultiMeshInstance3D] = []
+ var _orientation: Basis = Basis()
+ var _travel_unit: Vector3 = Vector3.FORWARD
+ var _perp_unit: Vector3 = Vector3.RIGHT
+@@ -39,7 +39,6 @@ var _rebuild_queued: bool = false
+ 
+ 
+ func _ready() -> void :
+-	_ensure_multimesh()
+ 	rebuild()
+ 
+ 
+@@ -49,25 +48,23 @@ func _process(delta: float) -> void :
+ 	if not is_visible_in_tree():
+ 		return
+ 	_time += delta
+-	_update_transforms(_time)
++	_update_chunks(_time)
+ 
+ 
+ func _notification(what: int) -> void :
+ 	if what == NOTIFICATION_EDITOR_PRE_SAVE:
+-		if multimesh != null:
+-			multimesh.instance_count = 0
+-			multimesh.mesh = null
++		_clear_chunks()
+ 	elif what == NOTIFICATION_EDITOR_POST_SAVE:
+ 		rebuild()
+ 
+ 
+ func rebuild() -> void :
+-	_ensure_multimesh()
++	_clear_chunks()
++	multimesh = null
+ 	var mesh: Mesh = _extract_mesh()
+ 	if mesh == null:
+ 		push_warning("[VatCrowd] No mesh in source glb")
+ 		return
+-	multimesh.mesh = mesh
+ 
+ 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+ 	rng.seed = crowd_seed
+@@ -75,33 +72,55 @@ func rebuild() -> void :
+ 	_orientation = _make_orientation(_travel_unit)
+ 	_perp_unit = _perp_axis(_travel_unit)
+ 
+-	_perp_starts = PackedFloat32Array()
+-	_along_starts = PackedFloat32Array()
+-	_perp_starts.resize(instance_count)
+-	_along_starts.resize(instance_count)
+-
+-	multimesh.instance_count = 0
+-	multimesh.instance_count = instance_count
++	var slab: float = loop_length / CHUNKS
++	var instance_basis: Basis = _orientation.scaled(Vector3.ONE * instance_scale)
++	var transforms: Array[Array] = []
++	var customs: Array[PackedColorArray] = []
++	for i in CHUNKS:
++		transforms.append([])
++		customs.append(PackedColorArray())
+ 	for i in instance_count:
+-		var width_offset: float = rng.randf_range( - lane_width * 0.5, lane_width * 0.5)
+-		var along_start: float = rng.randf() * loop_length
+-		_perp_starts[i] = width_offset
+-		_along_starts[i] = along_start
++		var perp: float = rng.randf_range( - lane_width * 0.5, lane_width * 0.5)
++		var along: float = rng.randf() * loop_length
+ 		var phase: float = rng.randf() * phase_spread
+ 		var jitter: float = rng.randf_range(-1.0, 1.0) * speed_jitter
+-		multimesh.set_instance_custom_data(i, Color(phase, jitter, 0.0, 0.0))
++		var chunk: int = mini(int(along / maxf(slab, 0.001)), CHUNKS - 1)
++		transforms[chunk].append(Transform3D(instance_basis, _perp_unit * perp + _travel_unit * (along - slab * chunk)))
++		customs[chunk].append(Color(phase, jitter, 0.0, 0.0))
++
++	var half_width: Vector3 = _perp_unit * lane_width * 0.5 + Vector3.UP * instance_scale * 4.0
++	var bounds: AABB = AABB( - half_width, Vector3.ZERO).expand(half_width + _travel_unit * slab).grow(instance_scale * 2.0)
++	for i in CHUNKS:
++		_chunks.append(_make_chunk(mesh, transforms[i], customs[i], bounds))
+ 
+-	_update_transforms(0.0)
++	_update_chunks(_time)
+ 	_push_material_params()
+ 
+ 
+-func _ensure_multimesh() -> void :
+-	if multimesh == null:
+-		multimesh = MultiMesh.new()
+-	if multimesh.transform_format != MultiMesh.TRANSFORM_3D or not multimesh.use_custom_data:
+-		multimesh.instance_count = 0
+-		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+-		multimesh.use_custom_data = true
++func _make_chunk(mesh: Mesh, transforms: Array, customs: PackedColorArray, bounds: AABB) -> MultiMeshInstance3D:
++	var batch: MultiMesh = MultiMesh.new()
++	batch.transform_format = MultiMesh.TRANSFORM_3D
++	batch.use_custom_data = true
++	batch.mesh = mesh
++	batch.instance_count = transforms.size()
++	for i in transforms.size():
++		batch.set_instance_transform(i, transforms[i])
++		batch.set_instance_custom_data(i, customs[i])
++	var chunk: MultiMeshInstance3D = MultiMeshInstance3D.new()
++	chunk.multimesh = batch
++	chunk.material_override = material_override
++	chunk.cast_shadow = cast_shadow
++	chunk.layers = layers
++	chunk.lod_bias = instance_scale
++	chunk.custom_aabb = bounds
++	add_child(chunk, false, Node.INTERNAL_MODE_BACK)
++	return chunk
++
++
++func _clear_chunks() -> void :
++	for chunk in _chunks:
++		chunk.queue_free()
++	_chunks.clear()
+ 
+ 
+ func _extract_mesh() -> Mesh:
+@@ -118,41 +137,22 @@ func _extract_mesh() -> Mesh:
+ 	return found
+ 
+ 
+-func _update_transforms(elapsed: float) -> void :
+-	if multimesh == null:
+-		return
+-	var count: int = multimesh.instance_count
+-	if _along_starts.size() != count or _perp_starts.size() != count:
+-		return
+-	var excluding: bool = exclusion_radius > 0.001 and exclusion_marker != null and is_inside_tree()
+-	var center: Vector3 = to_local(exclusion_marker.global_position) if excluding else Vector3.ZERO
+-	var center_along: float = center.dot(_travel_unit)
+-	var center_perp: float = center.dot(_perp_unit)
+-	var half_lane: float = lane_width * 0.5
+-	var instance_basis: Basis = _orientation.scaled(Vector3.ONE * instance_scale)
+-	for i in count:
+-		var along: float = _along_starts[i] + travel_speed * elapsed
++func _update_chunks(elapsed: float) -> void :
++	var slab: float = loop_length / CHUNKS
++	for i in _chunks.size():
++		var along: float = slab * i + travel_speed * elapsed
+ 		if loop_length > 0.001:
+-			along = fposmod(along, loop_length)
+-		var perp: float = _perp_starts[i]
+-		if excluding:
+-			perp = _deflect(perp, along - center_along, center_perp, half_lane)
+-		var t_position: Vector3 = _perp_unit * perp + _travel_unit * along
+-		multimesh.set_instance_transform(i, Transform3D(instance_basis, t_position))
+-
+-
+-func _deflect(perp: float, along_offset: float, center_perp: float, half_lane: float) -> float:
+-	var reach: float = exclusion_radius * maxf(exclusion_lead, 1.0)
+-	if absf(along_offset) >= reach:
+-		return perp
+-	var approach: float = 1.0 - absf(along_offset) / reach
+-	var half_gap: float = exclusion_radius * smoothstep(0.0, 1.0, approach)
+-	var side: float = 1.0 if perp >= center_perp else -1.0
+-	var rim: float = center_perp + side * half_gap
+-	var span: float = side * half_lane - center_perp
+-	if absf(span) < 0.001:
+-		return rim
+-	return rim + (perp - center_perp) * clampf((span - side * half_gap) / span, 0.0, 1.0)
++			along = fposmod(along + slab * 0.5, loop_length) - slab * 0.5
++		_chunks[i].position = _travel_unit * along
++	_push_exclusion()
++
++
++func _push_exclusion() -> void :
++	var material: ShaderMaterial = material_override as ShaderMaterial
++	if material == null or exclusion_marker == null or not is_inside_tree():
++		return
++	material.set_shader_parameter("exclusion_center", exclusion_marker.global_position)
++	material.set_shader_parameter("lane_origin", global_position)
+ 
+ 
+ func _push_material_params() -> void :
+@@ -160,6 +160,11 @@ func _push_material_params() -> void :
+ 	if material == null:
+ 		return
+ 	material.set_shader_parameter("anim_speed", anim_speed)
++	material.set_shader_parameter("travel_unit", _travel_unit)
++	material.set_shader_parameter("perp_unit", _perp_unit)
++	material.set_shader_parameter("half_lane", lane_width * 0.5)
++	material.set_shader_parameter("exclusion_radius", exclusion_radius if exclusion_marker else 0.0)
++	material.set_shader_parameter("exclusion_reach", exclusion_radius * maxf(exclusion_lead, 1.0))
+ 
+ 
+ func _make_orientation(direction: Vector3) -> Basis:
+diff --git a/common/vat_crowd/vat_field.gd b/common/vat_crowd/vat_field.gd
+index 7f9c870..a2515bf 100644
+--- a/common/vat_crowd/vat_field.gd
++++ b/common/vat_crowd/vat_field.gd
+@@ -1,7 +1,7 @@
+ extends MultiMeshInstance3D
+ class_name VatField
+ 
+-const BUFFER_STRIDE: int = 16
++const GRID: int = 8
+ 
+ @export var vat_scene: PackedScene = null
+ @export var instance_count: int = 2000
+@@ -27,7 +27,9 @@ const BUFFER_STRIDE: int = 16
+ 
+ var _target: Node3D
+ var _beam: Node
+-var _buffer: PackedFloat32Array = PackedFloat32Array()
++var _chunks: Array[MultiMeshInstance3D] = []
++var _corners: PackedVector3Array = PackedVector3Array()
++var _time: float = 0.0
+ var _travel_unit: Vector3 = Vector3.FORWARD
+ var _clear_remaining: float = 0.0
+ 
+@@ -42,14 +44,19 @@ func _process(delta: float) -> void :
+ 		return
+ 	var focus: Vector3 = to_local(_target.global_position)
+ 	_update_clear(delta)
+-	var half: float = field_size * 0.5
+-	custom_aabb = AABB(Vector3(focus.x - half, ground_y - 4.0, focus.z - half), Vector3(field_size, 8.0, field_size))
++	_time += delta
++	var cell: float = field_size / GRID
++	var middle: Vector3 = Vector3(cell, 0.0, cell) * 0.5
++	for i in _chunks.size():
++		var drifted: Vector3 = _corners[i] + _travel_unit * travel_speed * _time
++		var laps: Vector3 = ((focus - drifted - middle) / field_size).round()
++		_chunks[i].position = drifted + Vector3(laps.x, 0.0, laps.z) * field_size
+ 
+ 
+ func setup(target: Node3D) -> void :
+ 	_target = target
+ 	_build()
+-	if multimesh.mesh == null:
++	if _chunks.is_empty():
+ 		return
+ 	_beam = _target.get_node_or_null("UfoBeam")
+ 	if _target.has_signal("unit_absorbed_at"):
+@@ -59,13 +66,13 @@ func setup(target: Node3D) -> void :
+ 
+ 
+ func _build() -> void :
+-	if multimesh == null:
+-		multimesh = MultiMesh.new()
+-	multimesh.instance_count = 0
+-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+-	multimesh.use_custom_data = true
+-	multimesh.mesh = _extract_mesh()
+-	if multimesh.mesh == null:
++	for chunk in _chunks:
++		chunk.queue_free()
++	_chunks.clear()
++	_corners.clear()
++	multimesh = null
++	var mesh: Mesh = _extract_mesh()
++	if mesh == null:
+ 		push_warning("[VatField] No mesh in source glb")
+ 		return
+ 
+@@ -73,33 +80,50 @@ func _build() -> void :
+ 	rng.seed = field_seed
+ 	_travel_unit = travel_direction.normalized() if travel_direction.length() > 0.001 else Vector3.FORWARD
+ 	var facing: Basis = _face_basis(_travel_unit)
+-	_buffer.resize(instance_count * BUFFER_STRIDE)
+-	multimesh.instance_count = instance_count
+ 	var half: float = field_size * 0.5
++	var cell: float = field_size / GRID
++	var transforms: Array[Array] = []
++	var customs: Array[PackedColorArray] = []
++	for i in GRID * GRID:
++		transforms.append([])
++		customs.append(PackedColorArray())
++		_corners.append(Vector3((i % GRID) * cell - half, 0.0, floorf(float(i) / GRID) * cell - half))
+ 	for i in instance_count:
+ 		var jitter_yaw: float = deg_to_rad(rng.randf_range( - yaw_jitter_deg, yaw_jitter_deg))
+ 		var orientation: Basis = (Basis(Vector3.UP, jitter_yaw) * facing).scaled(Vector3.ONE * instance_scale)
+-		var at: int = i * BUFFER_STRIDE
+-		_buffer[at + 0] = orientation.x.x
+-		_buffer[at + 1] = orientation.y.x
+-		_buffer[at + 2] = orientation.z.x
+-		_buffer[at + 3] = rng.randf_range( - half, half)
+-		_buffer[at + 4] = orientation.x.y
+-		_buffer[at + 5] = orientation.y.y
+-		_buffer[at + 6] = orientation.z.y
+-		_buffer[at + 7] = ground_y
+-		_buffer[at + 8] = orientation.x.z
+-		_buffer[at + 9] = orientation.y.z
+-		_buffer[at + 10] = orientation.z.z
+-		_buffer[at + 11] = rng.randf_range( - half, half)
+-		_buffer[at + 12] = rng.randf() * phase_spread
+-		_buffer[at + 13] = rng.randf_range(-1.0, 1.0) * speed_jitter
+-	multimesh.buffer = _buffer
++		var spot: Vector3 = Vector3(rng.randf_range( - half, half), ground_y, 0.0)
++		spot.z = rng.randf_range( - half, half)
++		var chunk: int = mini(int((spot.x + half) / cell), GRID - 1) + mini(int((spot.z + half) / cell), GRID - 1) * GRID
++		transforms[chunk].append(Transform3D(orientation, spot - _corners[chunk]))
++		customs[chunk].append(Color(rng.randf() * phase_spread, rng.randf_range(-1.0, 1.0) * speed_jitter, 0.0, 0.0))
++
++	var bounds: AABB = AABB(Vector3(0.0, ground_y - 4.0, 0.0), Vector3(cell, 8.0, cell)).grow(instance_scale * 2.0)
++	for i in GRID * GRID:
++		_chunks.append(_make_chunk(mesh, transforms[i], customs[i], bounds))
+ 
+ 	var material: ShaderMaterial = material_override as ShaderMaterial
+ 	if material:
+-		material.set_shader_parameter("field_travel", _travel_unit * travel_speed)
+-		material.set_shader_parameter("field_size", field_size)
++		material.set_shader_parameter("field_size", 0.0)
++
++
++func _make_chunk(mesh: Mesh, transforms: Array, customs: PackedColorArray, bounds: AABB) -> MultiMeshInstance3D:
++	var batch: MultiMesh = MultiMesh.new()
++	batch.transform_format = MultiMesh.TRANSFORM_3D
++	batch.use_custom_data = true
++	batch.mesh = mesh
++	batch.instance_count = transforms.size()
++	for i in transforms.size():
++		batch.set_instance_transform(i, transforms[i])
++		batch.set_instance_custom_data(i, customs[i])
++	var chunk: MultiMeshInstance3D = MultiMeshInstance3D.new()
++	chunk.multimesh = batch
++	chunk.material_override = material_override
++	chunk.cast_shadow = cast_shadow
++	chunk.layers = layers
++	chunk.lod_bias = instance_scale
++	chunk.custom_aabb = bounds
++	add_child(chunk, false, Node.INTERNAL_MODE_BACK)
++	return chunk
+ 
+ 
+ func _update_clear(delta: float) -> void :
+@@ -109,7 +133,6 @@ func _update_clear(delta: float) -> void :
+ 	_clear_remaining = maxf(_clear_remaining - delta, 0.0)
+ 	var strength: float = _clear_remaining / clear_hold if clear_hold > 0.001 else 0.0
+ 	var radius: float = _beam.beam_radius if _beam else clear_radius
+-	material.set_shader_parameter("field_center", _target.global_position)
+ 	material.set_shader_parameter("clear_center", _target.global_position)
+ 	material.set_shader_parameter("clear_radius", radius * clear_scale * strength)
+ 
+diff --git a/game/hub_world/station/assets/monitor/monitor_scene.tscn b/game/hub_world/station/assets/monitor/monitor_scene.tscn
+index 3f5b120..6d63cba 100644
+--- a/game/hub_world/station/assets/monitor/monitor_scene.tscn
++++ b/game/hub_world/station/assets/monitor/monitor_scene.tscn
+@@ -11,6 +11,7 @@
+ [ext_resource type="PackedScene" uid="uid://dlc8lqhmmd54y" path="res://game/npcs/captain_missile/captain_missile.tscn" id="9"]
+ [ext_resource type="Shader" uid="uid://benfu7yvjkfbv" path="res://resources/shaders/canvas_item/glitch_overlay.gdshader" id="10"]
+ [ext_resource type="Script" uid="uid://ceplkvmwxt6rr" path="res://game/hub_world/station/assets/monitor/monitor_fade.gd" id="11"]
++[ext_resource type="Script" path="res://game/hub_world/station/assets/screen_refresh.gd" id="12"]
+ 
+ [sub_resource type="ViewportTexture" id="ViewportTexture_gxs5q"]
+ viewport_path = NodePath("SubViewport")
+@@ -146,7 +147,12 @@ script = ExtResource("2")
+ [node name="Monitor" parent="." index="0" unique_id=1471956789]
+ surface_material_override/2 = SubResource("StandardMaterial3D_pnecq")
+ 
+-[node name="SubViewport" type="SubViewport" parent="." index="1" unique_id=1509931019]
++[node name="ScreenRefresh" type="VisibleOnScreenNotifier3D" parent="." index="1" node_paths=PackedStringArray("screens")]
++aabb = AABB(-2, 0.9, -2, 4, 5.3, 4)
++script = ExtResource("12")
++screens = [NodePath("../SubViewport")]
++
++[node name="SubViewport" type="SubViewport" parent="." index="2" unique_id=1509931019]
+ process_mode = 4
+ size = Vector2i(960, 540)
+ 
+diff --git a/game/hub_world/station/assets/screen_refresh.gd b/game/hub_world/station/assets/screen_refresh.gd
+new file mode 100644
+index 0000000..947ce41
+--- /dev/null
++++ b/game/hub_world/station/assets/screen_refresh.gd
+@@ -0,0 +1,34 @@
++extends VisibleOnScreenNotifier3D
++
++const SETTLE_TIME: float = 0.5
++const FAR_INTERVAL: float = 1.0 / 30.0
++const NEAR_DISTANCE: float = 5.0
++
++@export var screens: Array[SubViewport] = []
++
++var _settle: float = SETTLE_TIME
++var _elapsed: float = 0.0
++
++
++func _ready() -> void :
++	if not is_visible_in_tree():
++		_settle = 0.0
++
++
++func _process(delta: float) -> void :
++	if _settle > 0.0:
++		_settle -= delta
++		return
++	_elapsed += delta
++	var due: bool = is_visible_in_tree() and is_on_screen() and _elapsed >= _interval() - 0.001
++	if due:
++		_elapsed = 0.0
++	for screen in screens:
++		screen.render_target_update_mode = SubViewport.UPDATE_ONCE if due else SubViewport.UPDATE_DISABLED
++
++
++func _interval() -> float:
++	var camera: Camera3D = get_viewport().get_camera_3d()
++	if camera and camera.global_position.distance_to(global_transform * aabb.get_center()) < NEAR_DISTANCE:
++		return 0.0
++	return FAR_INTERVAL
+diff --git a/game/hub_world/station/assets/trade_station/trade_station.tscn b/game/hub_world/station/assets/trade_station/trade_station.tscn
+index 747688b..ebfc53b 100644
+--- a/game/hub_world/station/assets/trade_station/trade_station.tscn
++++ b/game/hub_world/station/assets/trade_station/trade_station.tscn
+@@ -18,6 +18,7 @@
+ [ext_resource type="Texture2D" uid="uid://c18dtxekq8lvn" path="res://artwork/icons/resource/DNA Outline 256.png" id="16"]
+ [ext_resource type="Texture2D" uid="uid://dbfhe532ecbvt" path="res://artwork/icons/resource/Blood Outline 256.png" id="17"]
+ [ext_resource type="Texture2D" uid="uid://cfdi260wm2e24" path="res://artwork/icons/resource/Atom Outline 256.png" id="18"]
++[ext_resource type="Script" path="res://game/hub_world/station/assets/screen_refresh.gd" id="19"]
+ 
+ [sub_resource type="ViewportTexture" id="ViewportTexture_nkmxd"]
+ viewport_path = NodePath("SubViewport")
+@@ -161,7 +162,12 @@ _data = {
+ surface_material_override/4 = SubResource("StandardMaterial3D_kj8fp")
+ surface_material_override/5 = SubResource("StandardMaterial3D_06b38")
+ 
+-[node name="SubViewport" type="SubViewport" parent="." index="1" unique_id=1599764680]
++[node name="ScreenRefresh" type="VisibleOnScreenNotifier3D" parent="." index="1" node_paths=PackedStringArray("screens")]
++aabb = AABB(-1.7, 0, -0.6, 3.4, 2.5, 1.5)
++script = ExtResource("19")
++screens = [NodePath("../SubViewport"), NodePath("../SubViewport2")]
++
++[node name="SubViewport" type="SubViewport" parent="." index="2" unique_id=1599764680]
+ handle_input_locally = false
+ size = Vector2i(960, 540)
+ 
+@@ -212,7 +218,7 @@ layout_mode = 2
+ texture = ExtResource("4")
+ expand_mode = 1
+ 
+-[node name="SubViewport2" type="SubViewport" parent="." index="2" unique_id=462311606]
++[node name="SubViewport2" type="SubViewport" parent="." index="3" unique_id=462311606]
+ handle_input_locally = false
+ size = Vector2i(960, 540)
+ 
+diff --git a/game/level/_scripts/level_3d.gd b/game/level/_scripts/level_3d.gd
+index 87070ea..4bd8150 100644
+--- a/game/level/_scripts/level_3d.gd
++++ b/game/level/_scripts/level_3d.gd
+@@ -110,6 +110,7 @@ func _ready():
+ 	add_child(_perf_monitor)
+ 	apply_particle_quality()
+ 	apply_shadow_quality()
++	get_tree().root.size_changed.connect(apply_resolution_scale)
+ 	apply_resolution_scale()
+ 	_unit_particles.setup(_terrain, _ufo)
+ 	_ambient_particles.setup(_ufo)
+@@ -217,7 +218,8 @@ func apply_shadow_quality() -> void :
+ 
+ 
+ func apply_resolution_scale() -> void :
+-	get_viewport().scaling_3d_scale = get_tree().root.scaling_3d_scale
++	var root: Window = get_tree().root
++	get_viewport().scaling_3d_scale = root.scaling_3d_scale * minf(root.get_final_transform().get_scale().y, 1.0)
+ 
+ 
+ func _spawn_ufo():
+diff --git a/game/shader_warmup/shader_warmup.gd b/game/shader_warmup/shader_warmup.gd
+index 7e9f8d5..c1b5974 100644
+--- a/game/shader_warmup/shader_warmup.gd
++++ b/game/shader_warmup/shader_warmup.gd
+@@ -84,6 +84,8 @@ const PARTICLE_WARM_FRAMES: int = 4
+ 	"res://resources/shaders/canvas_item/frosted_glass_2d.gdshader", 
+ 	"res://resources/shaders/canvas_item/hue_cycle.gdshader", 
+ 	"res://resources/shaders/canvas_item/singularity_alt.gdshader", 
++	"res://resources/shaders/canvas_item/ball_batch.gdshader", 
++	"res://resources/shaders/canvas_item/color_grade.gdshader", 
+ ]
+ 
+ @export var spatial_shaders: PackedStringArray = [
+@@ -146,6 +148,7 @@ const PARTICLE_WARM_FRAMES: int = 4
+ 	"res://resources/shaders/spatial/universe_skin.gdshader", 
+ 	"res://resources/shaders/spatial/metaball.gdshader", 
+ 	"res://resources/shaders/spatial/fit_pattern.gdshader", 
++	"res://resources/shaders/spatial/far_mask.gdshader", 
+ ]
+ 
+ @export var particle_shaders: PackedStringArray = [
+@@ -155,6 +158,8 @@ const PARTICLE_WARM_FRAMES: int = 4
+ @export var sky_shaders: PackedStringArray = [
+ 	"res://resources/shaders/sky/starry_sky.gdshader", 
+ 	"res://resources/shaders/sky/starry_sky_static.gdshader", 
++	"res://resources/shaders/sky/singularity_sky.gdshader", 
++	"res://resources/shaders/sky/hdr_panorama.gdshader", 
+ ]
+ 
+ @onready var cover: CanvasLayer = %Cover
+@@ -251,7 +256,7 @@ func _version_key() -> String:
+ 	return str(base, "-", RenderingServer.get_current_rendering_driver_name())
+ 
+ func _is_warmed(key: String) -> bool:
+-	if not FileAccess.file_exists(MARKER_PATH):
++	if OS.has_feature("web") or not FileAccess.file_exists(MARKER_PATH):
+ 		return false
+ 	var file: FileAccess = FileAccess.open(MARKER_PATH, FileAccess.READ)
+ 	if file == null:
+diff --git a/resources/shaders/canvas_item/credit_notif_motion.gdshaderinc b/resources/shaders/canvas_item/credit_notif_motion.gdshaderinc
+index 3b154f5..7a80777 100644
+--- a/resources/shaders/canvas_item/credit_notif_motion.gdshaderinc
++++ b/resources/shaders/canvas_item/credit_notif_motion.gdshaderinc
+@@ -1,7 +1,7 @@
+ global uniform float ball_time;
+ 
+-instance uniform vec2 notif_start = vec2(-1000.0, 0.0);
+-instance uniform vec2 notif_pivot = vec2(0.0, 0.0);
++uniform vec2 notif_start = vec2(-1000.0, 0.0);
++uniform vec2 notif_pivot = vec2(0.0, 0.0);
+ 
+ float notif_ease(float x, float c) {
+ 	if (c > 0.0) {
+diff --git a/resources/shaders/canvas_item/credit_notif_panel.gdshader b/resources/shaders/canvas_item/credit_notif_panel.gdshader
+index bd4144b..4073361 100644
+--- a/resources/shaders/canvas_item/credit_notif_panel.gdshader
++++ b/resources/shaders/canvas_item/credit_notif_panel.gdshader
+@@ -2,7 +2,7 @@ shader_type canvas_item;
+ 
+ #include "res://resources/shaders/canvas_item/credit_notif_motion.gdshaderinc"
+ 
+-instance uniform vec2 panel_size = vec2(30.0, 40.0);
++uniform vec2 panel_size = vec2(30.0, 40.0);
+ 
+ varying float v_progress;
+ varying vec2 v_local;
+diff --git a/resources/shaders/include/color_space.gdshaderinc b/resources/shaders/include/color_space.gdshaderinc
+index 0f736af..ae3c078 100644
+--- a/resources/shaders/include/color_space.gdshaderinc
++++ b/resources/shaders/include/color_space.gdshaderinc
+@@ -1,30 +1,30 @@
+ #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+-vec3 to_linear(vec3 color) {
+-	return mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThan(color, vec3(0.04045)));
++vec3 to_linear(vec3 tone) {
++	return mix(pow((tone + 0.055) / 1.055, vec3(2.4)), tone / 12.92, lessThan(tone, vec3(0.04045)));
+ }
+ 
+-vec4 to_linear(vec4 color) {
+-	return vec4(to_linear(color.rgb), color.a);
++vec4 to_linear(vec4 tone) {
++	return vec4(to_linear(tone.rgb), tone.a);
+ }
+ 
+-vec3 to_output(vec3 color) {
+-	vec3 x = max(color, vec3(0.0));
++vec3 to_output(vec3 tone) {
++	vec3 x = max(tone, vec3(0.0));
+ 	vec3 s = max(1.055 * pow(x, vec3(0.416666667)) - 0.055, sqrt(x));
+ 	vec3 value = s * (s * (s * 0.305306011 + 0.682171111) + 0.012522878) - x;
+ 	vec3 slope = s * (s * 0.915918033 + 1.364342222) + 0.012522878;
+ 	return s - value / slope;
+ }
+ #else
+-vec3 to_linear(vec3 color) {
+-	return color;
++vec3 to_linear(vec3 tone) {
++	return tone;
+ }
+ 
+-vec4 to_linear(vec4 color) {
+-	return color;
++vec4 to_linear(vec4 tone) {
++	return tone;
+ }
+ 
+-vec3 to_output(vec3 color) {
+-	return color;
++vec3 to_output(vec3 tone) {
++	return tone;
+ }
+ #endif
+ 
+diff --git a/resources/shaders/spatial/vat_crowd.gdshader b/resources/shaders/spatial/vat_crowd.gdshader
+index 130becb..ddab2a0 100644
+--- a/resources/shaders/spatial/vat_crowd.gdshader
++++ b/resources/shaders/spatial/vat_crowd.gdshader
+@@ -22,8 +22,33 @@ uniform vec3 field_center = vec3(0.0);
+ uniform vec3 field_travel = vec3(0.0);
+ uniform float field_size = 0.0;
+ 
++uniform vec3 exclusion_center = vec3(0.0);
++uniform float exclusion_radius = 0.0;
++uniform float exclusion_reach = 0.0;
++uniform vec3 lane_origin = vec3(0.0);
++uniform vec3 travel_unit = vec3(0.0, 0.0, 1.0);
++uniform vec3 perp_unit = vec3(1.0, 0.0, 0.0);
++uniform float half_lane = 10.0;
++
+ varying float camera_distance;
+ 
++float deflect(vec3 position) {
++	float along_offset = abs(dot(position - exclusion_center, travel_unit));
++	if (along_offset >= exclusion_reach) {
++		return 0.0;
++	}
++	float perp = dot(position - lane_origin, perp_unit);
++	float center = dot(exclusion_center - lane_origin, perp_unit);
++	float half_gap = exclusion_radius * smoothstep(0.0, 1.0, 1.0 - along_offset / exclusion_reach);
++	float side = perp >= center ? 1.0 : -1.0;
++	float rim = center + side * half_gap;
++	float span = side * half_lane - center;
++	if (abs(span) < 0.001) {
++		return rim - perp;
++	}
++	return rim + (perp - center) * clamp((span - side * half_gap) / span, 0.0, 1.0) - perp;
++}
++
+ void vertex() {
+ 	float phase = INSTANCE_CUSTOM.x;
+ 	float speed_mult = 1.0 + INSTANCE_CUSTOM.y;
+@@ -56,6 +81,10 @@ void vertex() {
+ 		MODELVIEW_MATRIX[3].xyz += (VIEW_MATRIX * vec4(shift.x, 0.0, shift.y, 0.0)).xyz;
+ 	}
+ 
++	if (exclusion_radius > 0.001) {
++		MODELVIEW_MATRIX[3].xyz += (VIEW_MATRIX * vec4(perp_unit * deflect(MODEL_MATRIX[3].xyz), 0.0)).xyz;
++	}
++
+ 	if (clear_radius > 0.0) {
+ 		float taken = 1.0 - smoothstep(clear_radius * 0.5, clear_radius, distance(instance_xz, clear_center.xz));
+ 		VERTEX *= 1.0 - taken;

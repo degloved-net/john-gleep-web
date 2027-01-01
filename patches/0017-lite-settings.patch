@@ -1,0 +1,13 @@
+diff --git a/autoload/options/options.gd b/autoload/options/options.gd
+index 2bc5e635..f9f01e4d 100644
+--- a/autoload/options/options.gd
++++ b/autoload/options/options.gd
+@@ -233,6 +233,8 @@ func clear_profile_options(slot: int = int(config.profile_slot)):
+ 
+ 
+ func _load_config():
++	if OS.has_feature("lite"):
++		config.merge({"quality_preset": 2, "view_distance": 2, "shadow_quality": 2, "particles": 2, "resolution_scale": 1}, true)
+ 	var file: ConfigFile = ConfigFile.new()
+ 	var err: int = file.load(CONFIG_PATH)
+ 	if err == OK:

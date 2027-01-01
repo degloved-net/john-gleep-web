@@ -1,0 +1,18 @@
+[configuration]
+
+entry_symbol = "john_physics_init"
+compatibility_minimum = "4.6"
+reloadable = true
+
+[libraries]
+
+windows.debug.x86_64 = "./bin/john_physics.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "./bin/john_physics.windows.template_release.x86_64.dll"
+linux.debug.x86_64 = "./bin/libjohn_physics.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "./bin/libjohn_physics.linux.template_release.x86_64.so"
+macos.debug = "./bin/libjohn_physics.macos.template_debug.universal.dylib"
+macos.release = "./bin/libjohn_physics.macos.template_release.universal.dylib"
+web.debug.threads.wasm32 = "./bin/libjohn_physics.web.template_release.wasm32.threads.wasm"
+web.debug.wasm32 = "./bin/libjohn_physics.web.template_release.wasm32.wasm"
+web.release.threads.wasm32 = "./bin/libjohn_physics.web.template_release.wasm32.threads.wasm"
+web.release.wasm32 = "./bin/libjohn_physics.web.template_release.wasm32.wasm"

@@ -1,0 +1,24 @@
+diff --git a/game/hub_world/probe_capture.gd b/game/hub_world/probe_capture.gd
+index 896886f..677d492 100644
+--- a/game/hub_world/probe_capture.gd
++++ b/game/hub_world/probe_capture.gd
+@@ -1,7 +1,7 @@
+ extends ReflectionProbe
+ 
+ const CAPTURE_SKY: Sky = preload("res://game/hub_world/capture_sky.tres")
+-const CAPTURE_LEVEL: float = 0.45
++const CAPTURE_LEVEL: float = 0.52
+ const HIDDEN_LAYER: int = 1 << 19
+ 
+ var _world: WorldEnvironment = null
+@@ -36,7 +36,9 @@ func _separate() -> void :
+ 	_capture.background_mode = Environment.BG_SKY
+ 	_capture.sky = CAPTURE_SKY
+ 	_capture.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+-	for light in _world.owner.find_children("*", "OmniLight3D", true, false):
++	for light in _world.owner.find_children("*", "Light3D", true, false):
++		if light is DirectionalLight3D:
++			continue
+ 		light.layers = HIDDEN_LAYER
+ 	for camera in _world.owner.find_children("*", "Camera3D", true, false):
+ 		_keep_view(camera)

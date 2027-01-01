@@ -1,0 +1,67 @@
+diff --git a/autoload/save_mgr.gd b/autoload/save_mgr.gd
+index 9500341a..542c3f4d 100644
+--- a/autoload/save_mgr.gd
++++ b/autoload/save_mgr.gd
+@@ -2,7 +2,7 @@ extends Node
+ 
+ 
+ const MAX_SLOTS: int = 4
+-const MAX_SLOT_FILES: int = 100
++const MAX_SLOT_FILES: int = 20
+ const SAVE_ROOT: String = "user://saves"
+ const HUB_SCENE_PATH: String = "res://game/hub_world/hub_world.tscn"
+ 
+@@ -14,6 +14,7 @@ var is_loading: bool = false
+ var _save_pending: bool = false
+ var _flush_queued: bool = false
+ var _last_total_credits: float = -1.0
++var _file_info: Dictionary = {}
+ 
+ 
+ func _ready():
+@@ -35,6 +36,7 @@ func save_to_slot(slot: int) -> bool:
+ 		return false
+ 	file.store_string(JSON.stringify(data, "\t", true, true))
+ 	file.close()
++	_file_info[path] = _describe_save(path, data)
+ 	last_save_time = int(data.get("timestamp", Time.get_unix_time_from_system()))
+ 	_prune_slot(slot)
+ 	return true
+@@ -121,6 +123,7 @@ func is_slot_theme_seen(slot: int) -> bool:
+ 
+ func delete_save(slot: int) -> void :
+ 	for file in _owned_files(slot):
++		_file_info.erase(file.path)
+ 		DirAccess.remove_absolute(file.path)
+ 
+ 
+@@ -224,14 +227,19 @@ func _slot_files_newest_first(slot: int) -> Array:
+ 	while entry != "":
+ 		if not dir.current_is_dir() and entry.ends_with(".json"):
+ 			var full_path: String = "%s/%s" % [dir_path, entry]
+-			var data: Dictionary = _read_save_dict(full_path)
+-			files.append({"path": full_path, "time": float(data.get("timestamp", 0.0)), "release": str(data.get("build", "")) == "release"})
++			if not _file_info.has(full_path):
++				_file_info[full_path] = _describe_save(full_path, _read_save_dict(full_path))
++			files.append(_file_info[full_path])
+ 		entry = dir.get_next()
+ 	dir.list_dir_end()
+ 	files.sort_custom( func(a, b): return a.time > b.time)
+ 	return files
+ 
+ 
++func _describe_save(path: String, data: Dictionary) -> Dictionary:
++	return {"path": path, "time": float(data.get("timestamp", 0.0)), "release": str(data.get("build", "")) == "release"}
++
++
+ func _latest_file_for_slot(slot: int) -> String:
+ 	var files: Array = _usable_files(slot)
+ 	return files[0].path if not files.is_empty() else ""
+@@ -240,6 +248,7 @@ func _latest_file_for_slot(slot: int) -> String:
+ func _prune_slot(slot: int) -> void :
+ 	var files: Array = _owned_files(slot)
+ 	for i in range(MAX_SLOT_FILES, files.size()):
++		_file_info.erase(files[i].path)
+ 		DirAccess.remove_absolute(files[i].path)
+ 
+ 

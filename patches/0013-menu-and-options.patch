@@ -1,0 +1,604 @@
+diff --git a/autoload/options/graphics_options.gd b/autoload/options/graphics_options.gd
+index f06f2166..3b0f2a89 100644
+--- a/autoload/options/graphics_options.gd
++++ b/autoload/options/graphics_options.gd
+@@ -2,12 +2,6 @@ extends Node
+ class_name GraphicsOptions
+ 
+ 
+-const RESOLUTIONS: Array[Vector2i] = [
+-	Vector2i(1280, 720), 
+-	Vector2i(1920, 1080), 
+-	Vector2i(2560, 1440), 
+-	Vector2i(3840, 2160), 
+-]
+ const FPS_VALUES: Array[int] = [30, 60, 120, 0]
+ const SCALE_VALUES: Array[float] = [1.0, 0.75, 0.5]
+ const SHADOW_SIZES: Array[int] = [2048, 1024, 512]
+@@ -24,35 +18,19 @@ const QUALITY_BUNDLES: Array[Dictionary] = [
+ 
+ 
+ @onready var _window_btn: OptionButton = %WindowOptions
+-@onready var _window_box: HBoxContainer = _window_btn.get_parent()
+-@onready var _resolution_btn: OptionButton = %ResolutionOptions
+-@onready var _resolution_box: HBoxContainer = _resolution_btn.get_parent()
+ @onready var _fps_btn: OptionButton = %FPSOptions
+-@onready var _vsync_btn: OptionButton = %VSyncOptions
+ @onready var _preset_btn: OptionButton = %PresetOptions
+ @onready var _scale_btn: OptionButton = %ScaleOptions
+ 
+ 
+ var _config: Dictionary
+-var _applying_window: bool = false
+-
+-var _window_mode: int:
+-	get: return 2 if Steamworks.is_steam_deck else _config.window_mode
+-
+-
+-func _exit_tree():
+-	if _window_mode == 0 and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED:
+-		_config.window_position = DisplayServer.window_get_position()
+-	Options.save_config()
+ 
+ 
+ func setup(config: Dictionary):
+ 	_config = config
+-	_window_box.visible = not Steamworks.is_steam_deck
+ 	_window_btn.item_selected.connect(_on_window_selected)
+-	_resolution_btn.item_selected.connect(_on_resolution_selected)
++	get_window().size_changed.connect(_sync_window)
+ 	_fps_btn.item_selected.connect(_on_fps_selected)
+-	_vsync_btn.item_selected.connect(_on_vsync_selected)
+ 	_preset_btn.item_selected.connect(_on_preset_selected)
+ 	_scale_btn.item_selected.connect(_on_scale_selected)
+ 	_sync_gui()
+@@ -60,20 +38,23 @@ func setup(config: Dictionary):
+ 
+ 
+ func toggle_fullscreen():
+-	if Steamworks.is_steam_deck:
+-		return
+-	_config.window_mode = 0 if _config.window_mode == 2 else 2
+-	_window_btn.selected = _config.window_mode
+-	_apply_window_mode()
+-	_apply_resolution()
+-	Options.save_config()
++	_on_window_selected(0 if _is_fullscreen() else 1)
++
++
++func _is_fullscreen() -> bool:
++	return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
++
++
++func _sync_window():
++	_window_btn.selected = 1 if _is_fullscreen() else 0
++
++
++func _on_window_selected(index: int):
++	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if index == 1 else DisplayServer.WINDOW_MODE_WINDOWED)
+ 
+ 
+ func _sync_gui():
+-	_window_btn.selected = _config.window_mode
+-	_resolution_btn.selected = _config.resolution
+ 	_fps_btn.selected = _config.max_fps
+-	_vsync_btn.selected = _config.vsync
+ 	_sync_preset()
+ 	_scale_btn.selected = _config.resolution_scale
+ 
+@@ -88,94 +69,16 @@ func _sync_preset():
+ 
+ 
+ func _apply_all():
+-	_apply_window_deferred()
+ 	_apply_max_fps()
+-	_apply_vsync()
+ 	_apply_view_distance()
+ 	_apply_shadow_quality()
+ 	_apply_resolution_scale()
+ 
+ 
+-func _apply_window_deferred():
+-	await get_tree().process_frame
+-	_apply_window_mode()
+-	_apply_resolution()
+-	get_window().size_changed.connect(_on_window_size_changed)
+-
+-
+-func _apply_window_mode():
+-	_applying_window = true
+-	_sync_resolution_row()
+-	match _window_mode:
+-		0:
+-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+-			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+-		1:
+-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+-			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+-		2:
+-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+-
+-
+-func _sync_resolution_row():
+-	_resolution_box.visible = not Steamworks.is_steam_deck
+-	_resolution_btn.disabled = _window_mode != 0
+-	if _window_mode == 0 and not _config.window_maximized and _config.window_size == Vector2i.ZERO:
+-		_resolution_btn.selected = _config.resolution
+-		return
+-	var shown: Vector2i = DisplayServer.screen_get_size(DisplayServer.window_get_current_screen())
+-	if _window_mode == 0:
+-		shown = DisplayServer.window_get_size()
+-	_resolution_btn.selected = -1
+-	_resolution_btn.text = "%dx%d" % [shown.x, shown.y]
+-
+-
+-func _apply_resolution():
+-	_applying_window = true
+-	if _window_mode == 2:
+-		_applying_window = false
+-		return
+-	var screen: int = DisplayServer.window_get_current_screen()
+-	var screen_pos: Vector2i = DisplayServer.screen_get_position(screen)
+-	var screen_size: Vector2i = DisplayServer.screen_get_size(screen)
+-	if _window_mode == 1:
+-		DisplayServer.window_set_size(screen_size)
+-		DisplayServer.window_set_position(screen_pos)
+-		_applying_window = false
+-		return
+-	var win_size: Vector2i = RESOLUTIONS[_config.resolution] if _config.window_size == Vector2i.ZERO else _config.window_size
+-	var saved_screen: int = -1
+-	if _config.window_position is Vector2i:
+-		@warning_ignore("integer_division")
+-		saved_screen = _screen_at(_config.window_position + Vector2i(win_size.x / 2, 0))
+-	if saved_screen != -1:
+-		screen_size = DisplayServer.screen_get_size(saved_screen)
+-	win_size = win_size.min(screen_size)
+-	DisplayServer.window_set_size(win_size)
+-	@warning_ignore("integer_division")
+-	DisplayServer.window_set_position(_config.window_position if saved_screen != -1 else screen_pos + (screen_size - win_size) / 2)
+-	if _config.window_maximized:
+-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+-	_applying_window = false
+-	_sync_resolution_row()
+-
+-
+-func _screen_at(point: Vector2i) -> int:
+-	for i in DisplayServer.get_screen_count():
+-		if Rect2i(DisplayServer.screen_get_position(i), DisplayServer.screen_get_size(i)).has_point(point):
+-			return i
+-	return -1
+-
+-
+ func _apply_max_fps():
+ 	Engine.max_fps = FPS_VALUES[_config.max_fps]
+ 
+ 
+-func _apply_vsync():
+-	var mode: int = DisplayServer.VSYNC_ENABLED if _config.vsync == 0 else DisplayServer.VSYNC_DISABLED
+-	DisplayServer.window_set_vsync_mode(mode)
+-
+-
+ func _apply_view_distance():
+ 	var fog: Dictionary = FOG_PRESETS[mini(_config.view_distance, FOG_PRESETS.size() - 1)]
+ 	RenderingServer.global_shader_parameter_set("fog_start", fog.start)
+@@ -206,48 +109,12 @@ func _apply_preset_bundle():
+ 		GameMgr.level_3d.apply_shadow_quality()
+ 
+ 
+-func _on_window_selected(index: int):
+-	_config.window_mode = index
+-	_apply_window_mode()
+-	_apply_resolution()
+-	Options.save_config()
+-
+-
+-func _on_resolution_selected(index: int):
+-	_config.resolution = index
+-	_config.window_size = Vector2i.ZERO
+-	_config.window_position = null
+-	_config.window_maximized = false
+-	_apply_window_mode()
+-	_apply_resolution()
+-	Options.save_config()
+-
+-
+-func _on_window_size_changed():
+-	var mode: int = DisplayServer.window_get_mode()
+-	if _applying_window or _window_mode != 0 or mode == DisplayServer.WINDOW_MODE_MINIMIZED:
+-		return
+-	_config.window_maximized = mode == DisplayServer.WINDOW_MODE_MAXIMIZED
+-	if not _config.window_maximized:
+-		var win_size: Vector2i = DisplayServer.window_get_size()
+-		var preset: Vector2i = RESOLUTIONS[_config.resolution].min(DisplayServer.screen_get_size(DisplayServer.window_get_current_screen()))
+-		_config.window_size = Vector2i.ZERO if win_size == preset else win_size
+-		_config.window_position = DisplayServer.window_get_position()
+-	_sync_resolution_row()
+-
+-
+ func _on_fps_selected(index: int):
+ 	_config.max_fps = index
+ 	_apply_max_fps()
+ 	Options.save_config()
+ 
+ 
+-func _on_vsync_selected(index: int):
+-	_config.vsync = index
+-	_apply_vsync()
+-	Options.save_config()
+-
+-
+ func _on_preset_selected(index: int):
+ 	_config.quality_preset = index
+ 	_apply_preset_bundle()
+diff --git a/autoload/options/input_glyphs.gd b/autoload/options/input_glyphs.gd
+index bdd2cb6b..968dc191 100644
+--- a/autoload/options/input_glyphs.gd
++++ b/autoload/options/input_glyphs.gd
+@@ -82,9 +82,7 @@ static func upscale_for_event(event: InputEvent) -> float:
+ 
+ 
+ static func layout_keycode(event: InputEventKey) -> Key:
+-	if event.physical_keycode == KEY_NONE:
+-		return event.keycode
+-	return DisplayServer.keyboard_get_keycode_from_physical(event.physical_keycode)
++	return event.keycode if event.physical_keycode == KEY_NONE else event.physical_keycode
+ 
+ static func _key_token(event: InputEventKey) -> String:
+ 	var code: Key = layout_keycode(event)
+diff --git a/autoload/options/options.gd b/autoload/options/options.gd
+index fa8a179c..2bc5e635 100644
+--- a/autoload/options/options.gd
++++ b/autoload/options/options.gd
+@@ -24,13 +24,7 @@ const SETTINGS_REVISION: int = 1
+ var config: Dictionary = {
+ 	"settings_revision": 0, 
+ 	"locale": "", 
+-	"window_mode": 0, 
+-	"resolution": 1, 
+-	"window_size": Vector2i.ZERO, 
+-	"window_position": null, 
+-	"window_maximized": false, 
+ 	"max_fps": 2, 
+-	"vsync": 0, 
+ 	"quality_preset": 0, 
+ 	"view_distance": 1, 
+ 	"shadow_quality": 1, 
+@@ -253,7 +247,6 @@ func _migrate_config():
+ 		return
+ 	if int(config.max_fps) == GraphicsOptions.FPS_VALUES.find(0):
+ 		config.max_fps = GraphicsOptions.FPS_VALUES.find(120)
+-		config.vsync = 0
+ 	config.settings_revision = SETTINGS_REVISION
+ 	save_config()
+ 
+diff --git a/autoload/options/options.tscn b/autoload/options/options.tscn
+index fb94ff3b..6cac9649 100644
+--- a/autoload/options/options.tscn
++++ b/autoload/options/options.tscn
+@@ -774,49 +774,11 @@ theme_override_styles/disabled = SubResource("StyleBoxFlat_5fuun")
+ theme_override_icons/arrow = SubResource("ImageTexture_tpjtd")
+ alignment = 1
+ selected = 0
+-item_count = 3
++item_count = 2
+ popup/item_0/text = "ui.option.windowed"
+ popup/item_0/id = 0
+-popup/item_1/text = "ui.option.borderless"
+-popup/item_1/id = 1
+-popup/item_2/text = "ui.option.fullscreen"
+-popup/item_2/id = 2
+-
+-[node name="ResolutionBox" type="HBoxContainer" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/Graphics/VBox" unique_id=667697805]
+-layout_mode = 2
+-
+-[node name="Label" type="Label" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/Graphics/VBox/ResolutionBox" unique_id=1195571494]
+-layout_mode = 2
+-size_flags_horizontal = 3
+-text = "ui.options.label.resolution"
+-label_settings = SubResource("LabelSettings_4wyk5")
+-
+-[node name="ResolutionOptions" type="OptionButton" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/Graphics/VBox/ResolutionBox" unique_id=1639176218]
+-unique_name_in_owner = true
+-custom_minimum_size = Vector2(150, 36)
+-layout_mode = 2
+-focus_neighbor_left = NodePath("../../../../../../../../../ButtonBox/Graphics")
+-theme_override_colors/font_color = Color(0.2, 0.2, 0.2, 1)
+-theme_override_colors/font_pressed_color = Color(0.42, 0.42, 0.42, 1)
+-theme_override_colors/font_hover_color = Color(0.52, 0.52, 0.52, 1)
+-theme_override_fonts/font = ExtResource("9")
+-theme_override_styles/normal = SubResource("StyleBoxFlat_4kyv0")
+-theme_override_styles/pressed = SubResource("StyleBoxFlat_q62te")
+-theme_override_styles/hover = SubResource("StyleBoxFlat_q0nww")
+-theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_v2ap6")
+-theme_override_styles/disabled = SubResource("StyleBoxFlat_5fuun")
+-theme_override_icons/arrow = SubResource("ImageTexture_tpjtd")
+-alignment = 1
+-selected = 1
+-item_count = 4
+-popup/item_0/text = "1280x720"
+-popup/item_0/id = 0
+-popup/item_1/text = "1920x1080"
++popup/item_1/text = "ui.option.fullscreen"
+ popup/item_1/id = 1
+-popup/item_2/text = "2560x1440"
+-popup/item_2/id = 2
+-popup/item_3/text = "3840x2160"
+-popup/item_3/id = 3
+ 
+ [node name="FPSBox" type="HBoxContainer" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/Graphics/VBox" unique_id=1800539159]
+ layout_mode = 2
+@@ -854,38 +816,6 @@ popup/item_2/id = 3
+ popup/item_3/text = "ui.option.unlimited"
+ popup/item_3/id = 2
+ 
+-[node name="VSync" type="HBoxContainer" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/Graphics/VBox" unique_id=826209641]
+-layout_mode = 2
+-
+-[node name="Label" type="Label" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/Graphics/VBox/VSync" unique_id=1979025799]
+-layout_mode = 2
+-size_flags_horizontal = 3
+-text = "ui.options.label.vsync"
+-label_settings = SubResource("LabelSettings_4wyk5")
+-
+-[node name="VSyncOptions" type="OptionButton" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/Graphics/VBox/VSync" unique_id=1756499767]
+-unique_name_in_owner = true
+-custom_minimum_size = Vector2(150, 36)
+-layout_mode = 2
+-focus_neighbor_left = NodePath("../../../../../../../../../ButtonBox/Graphics")
+-theme_override_colors/font_color = Color(0.2, 0.2, 0.2, 1)
+-theme_override_colors/font_pressed_color = Color(0.42, 0.42, 0.42, 1)
+-theme_override_colors/font_hover_color = Color(0.52, 0.52, 0.52, 1)
+-theme_override_fonts/font = ExtResource("9")
+-theme_override_styles/normal = SubResource("StyleBoxFlat_4kyv0")
+-theme_override_styles/pressed = SubResource("StyleBoxFlat_q62te")
+-theme_override_styles/hover = SubResource("StyleBoxFlat_q0nww")
+-theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_v2ap6")
+-theme_override_styles/disabled = SubResource("StyleBoxFlat_5fuun")
+-theme_override_icons/arrow = SubResource("ImageTexture_tpjtd")
+-alignment = 1
+-selected = 0
+-item_count = 2
+-popup/item_0/text = "ui.option.on"
+-popup/item_0/id = 0
+-popup/item_1/text = "ui.option.off"
+-popup/item_1/id = 1
+-
+ [node name="SPACER1" type="Control" parent="OptionsContainer/VBox/MainBox/MultiPanelManager/VBoxContainer/ScrollContainer/HBoxContainer/ScrollPanel/Graphics/VBox" unique_id=2109072198]
+ custom_minimum_size = Vector2(0, 20)
+ layout_mode = 2
+diff --git a/autoload/pause_menu/pause_menu.gd b/autoload/pause_menu/pause_menu.gd
+index 7633731a..2b3b610d 100644
+--- a/autoload/pause_menu/pause_menu.gd
++++ b/autoload/pause_menu/pause_menu.gd
+@@ -1,6 +1,6 @@
+ extends CanvasLayer
+ 
+-enum STATE{CLOSED, OPEN, OPTIONS, MENU, QUIT, SURRENDER, ACHIEVEMENTS}
++enum STATE{CLOSED, OPEN, OPTIONS, MENU, SURRENDER, ACHIEVEMENTS}
+ 
+ const SAVE_NOTICE_REFRESH_INTERVAL: float = 1.0
+ const BUTTON_STAGGER: float = 0.03
+@@ -38,7 +38,6 @@ func _ready():
+ 	surrender_but.pressed.connect(update_state.bind(STATE.SURRENDER))
+ 	options_but.pressed.connect(update_state.bind(STATE.OPTIONS))
+ 	menu_but.pressed.connect(update_state.bind(STATE.MENU))
+-	quit_but.pressed.connect(update_state.bind(STATE.QUIT))
+ 	discord_but.pressed.connect(Steamworks.open_url.bind(GameConfig.DISCORD_LINK))
+ 	achievements_but.pressed.connect(update_state.bind(STATE.ACHIEVEMENTS))
+ 	discord_but.visible = not GameConfig.showcase_mode
+@@ -227,21 +226,6 @@ func enter_state(new_state: STATE, old_state: STATE = STATE.CLOSED):
+ 				SoundMgr.play_sfx("ui_pause_deny")
+ 				update_state(STATE.OPEN)
+ 
+-		STATE.QUIT:
+-			update_state(STATE.CLOSED)
+-			var quit_confirmed: bool = await _confirm(&"ui.pause.confirm_quit", true)
+-			if quit_confirmed:
+-				SoundMgr.play_sfx("ui_pause_accept")
+-				if G.level_active:
+-					GameMgr.end_level(true)
+-					GameMgr.cleanup_level(true)
+-					G.end_sim()
+-					SaveMgr.save()
+-				Analytics.quit_app("pause_menu")
+-			else:
+-				SoundMgr.play_sfx("ui_pause_deny")
+-				update_state(STATE.OPEN)
+-
+ 		STATE.SURRENDER:
+ 			update_state(STATE.CLOSED)
+ 			var surrender_confirmed: bool = await _confirm(&"ui.pause.confirm_surrender")
+diff --git a/autoload/pause_menu/pause_menu.tscn b/autoload/pause_menu/pause_menu.tscn
+index 68dc1cb2..2c055b95 100644
+--- a/autoload/pause_menu/pause_menu.tscn
++++ b/autoload/pause_menu/pause_menu.tscn
+@@ -454,11 +454,13 @@ text = "ui.pause.menu"
+ script = ExtResource("4")
+ 
+ [node name="ButtonBox5" type="Control" parent="PauseContainer/VBoxContainer" unique_id=2070367826]
++visible = false
+ custom_minimum_size = Vector2(0, 50)
+ layout_mode = 2
+ mouse_filter = 2
+ 
+ [node name="Quit" type="Button" parent="PauseContainer/VBoxContainer/ButtonBox5" unique_id=1871993762]
++visible = false
+ unique_name_in_owner = true
+ custom_minimum_size = Vector2(320, 50)
+ layout_mode = 1
+diff --git a/common/gui/version_label.gd b/common/gui/version_label.gd
+index fd125d64..e7ff1520 100644
+--- a/common/gui/version_label.gd
++++ b/common/gui/version_label.gd
+@@ -4,5 +4,4 @@ func _ready():
+ 	text = str("v", ProjectSettings.get_setting("application/config/version"))
+ 	if GameConfig.build_tag not in ["", "release"]:
+ 		text = str(text, " ", GameConfig.build_tag)
+-	if "--rendering-driver" in OS.get_cmdline_args():
+-		text = str(text, " (", RenderingServer.get_current_rendering_driver_name(), ")")
++	text = str(text, "\nWeb Port Version 0")
+diff --git a/game/title_screen/title_screen.gd b/game/title_screen/title_screen.gd
+index b6f03388..8784392d 100644
+--- a/game/title_screen/title_screen.gd
++++ b/game/title_screen/title_screen.gd
+@@ -7,7 +7,8 @@ extends Node
+ @onready var continue_button: Button = %ContinueButton
+ @onready var options_button: Button = %OptionsButton
+ @onready var credits_button: Button = %CreditsButton
+-@onready var quit_button: Button = %QuitButton
++@onready var github_button: Button = %GithubButton
++@onready var port_button: Button = %PortButton
+ @onready var discord_button: Button = %DiscordButton
+ @onready var achievements_button: Button = %AchievementsButton
+ @onready var wishlist_button: Button = %WishlistButton
+@@ -56,8 +57,9 @@ func _ready():
+ 	continue_button.pressed.connect(_on_continue_pressed)
+ 	options_button.pressed.connect(_on_options_pressed)
+ 	credits_button.pressed.connect(_on_credits_pressed)
+-	quit_button.pressed.connect(_on_quit_pressed)
+-	discord_button.pressed.connect(_on_discord_pressed)
++	github_button.pressed.connect(_on_link_pressed.bind(GameConfig.GITHUB_LINK))
++	port_button.pressed.connect(_on_link_pressed.bind(GameConfig.PORT_LINK))
++	discord_button.pressed.connect(_on_link_pressed.bind(GameConfig.DISCORD_LINK))
+ 	achievements_button.pressed.connect(_on_achievements_pressed)
+ 	wishlist_button.pressed.connect(_on_wishlist_pressed)
+ 	onboarding_panel.proceed_pressed.connect(_on_onboarding_proceed)
+@@ -100,7 +102,7 @@ func _show_outdated_saves_prompt() -> void :
+ 	_focus_default_button()
+ 
+ func _connect_ui_hover_sfx():
+-	var buttons: Array = [new_game, continue_button, options_button, credits_button, quit_button, discord_button, achievements_button, wishlist_button, profile_select_button, reset_profile_button]
++	var buttons: Array = [new_game, continue_button, options_button, credits_button, github_button, port_button, discord_button, achievements_button, wishlist_button, profile_select_button, reset_profile_button]
+ 
+ 	for btn in buttons:
+ 		btn.mouse_entered.connect( func():
+@@ -186,17 +188,11 @@ func _on_options_pressed():
+ 	canvas_layer.visible = false
+ 	Options.open()
+ 
+-func _on_quit_pressed():
+-	SoundMgr.play_sfx("ui_title_select")
+-	var quit_confirmed: bool = await G.show_prompt(tr(&"ui.pause.confirm_quit"), true)
+-	if quit_confirmed:
+-		Analytics.quit_app("title")
+-
+ 
+-func _on_discord_pressed():
++func _on_link_pressed(link: String):
+ 	if busy: return
+ 	SoundMgr.play_sfx("ui_title_select")
+-	Steamworks.open_url(GameConfig.DISCORD_LINK)
++	Steamworks.open_url(link)
+ 
+ 
+ func _on_wishlist_pressed():
+diff --git a/game/title_screen/title_screen.tscn b/game/title_screen/title_screen.tscn
+index 8a40dca8..b6d9d4cc 100644
+--- a/game/title_screen/title_screen.tscn
++++ b/game/title_screen/title_screen.tscn
+@@ -1104,13 +1104,35 @@ anchor_right = 1.0
+ offset_left = -191.0
+ offset_top = 21.0
+ offset_right = -35.0
+-offset_bottom = 47.0
++offset_bottom = 75.0
+ grow_horizontal = 0
+ text = "v0.0.0.0"
+ horizontal_alignment = 2
+ vertical_alignment = 2
+ script = ExtResource("8")
+ 
++[node name="PortButton" type="Button" parent="CanvasLayer"]
++unique_name_in_owner = true
++anchors_preset = 1
++anchor_left = 1.0
++anchor_right = 1.0
++offset_left = -215.0
++offset_top = 87.0
++offset_right = -35.0
++offset_bottom = 123.0
++grow_horizontal = 0
++focus_neighbor_bottom = NodePath("%AchievementsButton")
++theme_override_fonts/font = ExtResource("9")
++theme_override_styles/normal = SubResource("StyleBoxFlat_7xfm1")
++theme_override_styles/pressed = SubResource("StyleBoxFlat_bg22a")
++theme_override_styles/hover = SubResource("StyleBoxFlat_wjir7")
++theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_8k461")
++theme_override_styles/disabled = SubResource("StyleBoxFlat_msws1")
++theme_override_font_sizes/font_size = 24
++text = "Port by Cirsius"
++script = ExtResource("10")
++rotates = false
++
+ [node name="MarginContainer" type="MarginContainer" parent="CanvasLayer" unique_id=195938283]
+ anchors_preset = 2
+ anchor_top = 1.0
+@@ -1194,7 +1216,7 @@ text = "ui.title.credits"
+ script = ExtResource("10")
+ rotates = false
+ 
+-[node name="QuitButton" type="Button" parent="CanvasLayer/MarginContainer/MenuBox" unique_id=715401192]
++[node name="GithubButton" type="Button" parent="CanvasLayer/MarginContainer/MenuBox" unique_id=715401192]
+ unique_name_in_owner = true
+ custom_minimum_size = Vector2(0, 50)
+ layout_mode = 2
+@@ -1208,7 +1230,7 @@ theme_override_styles/pressed = SubResource("StyleBoxFlat_gi6ro")
+ theme_override_styles/hover = SubResource("StyleBoxFlat_cpifi")
+ theme_override_styles/hover_pressed = SubResource("StyleBoxFlat_rthe3")
+ theme_override_styles/disabled = SubResource("StyleBoxFlat_4kmx3")
+-text = "ui.title.quit"
++text = "GitHub"
+ script = ExtResource("10")
+ rotates = false
+ 
+@@ -1242,7 +1264,7 @@ grow_horizontal = 0
+ grow_vertical = 0
+ size_flags_horizontal = 0
+ focus_neighbor_left = NodePath("%ResetProfileButton")
+-focus_neighbor_top = NodePath("%QuitButton")
++focus_neighbor_top = NodePath("%GithubButton")
+ focus_neighbor_right = NodePath("../DiscordButton")
+ focus_neighbor_bottom = NodePath(".")
+ theme_override_fonts/font = ExtResource("9")
+@@ -1299,8 +1321,8 @@ offset_bottom = -144.0
+ grow_horizontal = 0
+ grow_vertical = 0
+ size_flags_horizontal = 0
+-focus_neighbor_left = NodePath("%QuitButton")
+-focus_neighbor_top = NodePath("%QuitButton")
++focus_neighbor_left = NodePath("%GithubButton")
++focus_neighbor_top = NodePath("%GithubButton")
+ focus_neighbor_right = NodePath(".")
+ focus_neighbor_bottom = NodePath("%DiscordButton")
+ theme_override_styles/normal = SubResource("StyleBoxFlat_u1p6j")
+@@ -1333,7 +1355,7 @@ unique_name_in_owner = true
+ layout_mode = 2
+ size_flags_horizontal = 0
+ focus_neighbor_left = NodePath(".")
+-focus_neighbor_top = NodePath("%QuitButton")
++focus_neighbor_top = NodePath("%GithubButton")
+ focus_neighbor_right = NodePath("%ResetProfileButton")
+ focus_neighbor_bottom = NodePath(".")
+ theme_override_font_sizes/font_size = 24
+@@ -1359,7 +1381,7 @@ unique_name_in_owner = true
+ layout_mode = 2
+ size_flags_horizontal = 0
+ focus_neighbor_left = NodePath("%ProfileSelectButton")
+-focus_neighbor_top = NodePath("%QuitButton")
++focus_neighbor_top = NodePath("%GithubButton")
+ focus_neighbor_right = NodePath("%WishlistButton")
+ focus_neighbor_bottom = NodePath(".")
+ theme_override_font_sizes/font_size = 24
+diff --git a/scripts/game_config.gd b/scripts/game_config.gd
+index ee5f1f00..87b588b4 100644
+--- a/scripts/game_config.gd
++++ b/scripts/game_config.gd
+@@ -7,6 +7,8 @@ const EDITOR_BUILD: String = ""
+ const BUILD_TAGS: Array = ["demo"]
+ const DEMO_WINDOW_TITLE: String = "JOHN GLEEP Demo"
+ const DISCORD_LINK: String = "https://discord.gg/EHyhdjcjs9"
++const GITHUB_LINK: String = "https://github.com/degloved-net/john-gleep-web"
++const PORT_LINK: String = "https://cirsius.net"
+ const SAVE_VERSION = 2
+ const CPS_AFFORD_SECONDS = 20.0
+ const SUPPORTED_LOCALES: Array = ["en", "ja", "ru", "es", "fr", "pt_BR", "zh_CN"]
