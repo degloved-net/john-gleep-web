@@ -10,4 +10,4 @@ the ball physics are in `extension` and come ready built, `sh scripts/build-exte
 
 `build/web` and `build/web-lite` are the same builds as folders for a server
 
-on debian/ubuntu: `sudo apt install curl git patch ffmpeg jq rsync`
+on debian/ubuntu: `sudo apt install curl git patch ffmpeg jq nodejs rsync`

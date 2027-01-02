@@ -18,7 +18,7 @@ fail() {
 [[ -f "$root/work/project/project.godot" ]] || fail 'missing work/project; run scripts/recover.sh first'
 libraries=("$root/extension/bin/"*.wasm)
 (( ${#libraries[@]} )) || fail 'missing extension/bin; run scripts/build-extension.sh first'
-for tool in rsync ffmpeg jq; do
+for tool in rsync ffmpeg jq node; do
     command -v "$tool" >/dev/null || fail "missing tool: $tool"
 done
 ask_path godot 'godot executable' "$(command -v godot || true)"
@@ -31,6 +31,16 @@ sed 's#^#/#; p; s#$#.import#' "$root/scripts/unused-files.txt" > "$project.skip"
 rsync -a --exclude .git --exclude /.godot/editor --exclude /.godot/exported --exclude /bench --exclude /.autoconverted --exclude-from "$project.skip" "$root/work/project/" "$project/"
 rm -- "$project.skip"
 cp -- "${libraries[@]}" "$project/addons/john_physics/bin/"
+
+add_loading_screen() {
+    local name found art=()
+    for name in library_hero.jpg logo.png; do
+        found="$(find -L "$HOME/.steam/steam/appcache/librarycache/4739500" "$HOME/.local/share/Steam/appcache/librarycache/4739500" -name "$name" -print -quit 2>/dev/null || true)"
+        if [[ -z "$found" ]]; then echo "note: steam has no $name for the loading screen"; fi
+        art+=("$found")
+    done
+    node "$root/scripts/loading-screen.mjs" "$1" 'John Gleep' '#0aff84' '#0d0207' "${art[@]}"
+}
 
 run_godot() {
     local log="$1"
@@ -68,6 +78,7 @@ for name in web web-lite; do
     for file in index.html index.pck index.wasm index.side.wasm; do
         [[ -s "$output/$file" ]] || fail "missing export: $output/$file"
     done
+    add_loading_screen "$output/index.html"
     echo "exported $output"
 done
 
