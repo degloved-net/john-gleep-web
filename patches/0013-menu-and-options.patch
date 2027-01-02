@@ -436,7 +436,7 @@ index fd125d64..e7ff1520 100644
  		text = str(text, " ", GameConfig.build_tag)
 -	if "--rendering-driver" in OS.get_cmdline_args():
 -		text = str(text, " (", RenderingServer.get_current_rendering_driver_name(), ")")
-+	text = str(text, "\nWeb Port Version 0")
++	text = str(text, "\nWeb Port Version 1")
 diff --git a/game/title_screen/title_screen.gd b/game/title_screen/title_screen.gd
 index b6f03388..8784392d 100644
 --- a/game/title_screen/title_screen.gd
